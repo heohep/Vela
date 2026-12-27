@@ -13,7 +13,3 @@ python source/installer.py C:\Build\core C:\Build\wix314-binaries C:\Build\out
 ```
 
 Для последней команды нужен WiX Toolset 3.14.1. Каталог WiX должен содержать `candle.exe`, `light.exe` и `WixUIExtension.dll`. Установщик собирается из чистого движка и исходников. Сборка для новой версии Firefox может потребовать адаптации патчей в `source/build.py`.
-
-## Компоненты
-
-Vela - независимая сборка. Сведения о ревизии Mozilla и лицензиях приведены в [NOTICE.txt](NOTICE.txt) и на странице `about:license`.
