@@ -1,0 +1,40 @@
+.main-content[vela-scrollable] {scrollbar-color:transparent transparent !important}
+.main-content[vela-scrollable] > * {scrollbar-color:auto}
+#vela-scroll {
+  position:absolute;
+  top:0;
+  right:0;
+  height:100%;
+  z-index:1;
+  pointer-events:none;
+  overflow:visible;
+}
+#vela-scroll path {
+  fill:none;
+  stroke:#96949d;
+  stroke-opacity:.82;
+  stroke-width:3px;
+  stroke-linecap:round;
+  pointer-events:visibleStroke;
+  cursor:default;
+  touch-action:none;
+}
+@media (prefers-reduced-motion:no-preference) {
+  #vela-scroll path {
+    --thumb-ease:var(--v-standard,cubic-bezier(.2,0,0,1));
+    --thumb-shape:var(--v-emphasized,cubic-bezier(.2,0,0,1));
+    transition:stroke 210ms var(--thumb-ease),stroke-width 240ms var(--thumb-shape),
+      stroke-opacity 200ms var(--thumb-ease);
+  }
+  #vela-scroll[moving] path {
+    stroke:#bcaed4;
+    stroke-width:4.5px;
+    stroke-opacity:1;
+    transition-duration:140ms,210ms,120ms;
+  }
+  #vela-scroll path:hover {transition-duration:130ms,180ms,100ms}
+  #vela-scroll[dragging] path {transition-duration:90ms,110ms,90ms}
+}
+#vela-scroll path:hover {stroke:#cbb6eb;stroke-width:5px;stroke-opacity:1}
+#vela-scroll[dragging] path {stroke:#dcc8ff;stroke-width:6px;stroke-opacity:1}
+

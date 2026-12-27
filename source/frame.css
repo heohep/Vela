@@ -1,0 +1,251 @@
+/* Vela. The outer edge colour is also used in Edges.cs. */
+@media not (forced-colors) {
+  :root:not([privatebrowsingmode]) {
+    color-scheme:dark !important;
+    --vela-base:#141317;
+    --vela-field:#2b292e;
+    --vela-ink:#ccc9d1;
+    --toolbar-background-color:var(--vela-base) !important;
+    --toolbar-bgcolor:var(--vela-base) !important;
+    --toolbox-background-color:var(--vela-base) !important;
+    --toolbar-color:var(--vela-ink) !important;
+    --toolbox-text-color:var(--vela-ink) !important;
+    --toolbarbutton-icon-fill:var(--vela-ink) !important;
+    --toolbar-field-background-color:var(--vela-field) !important;
+    --toolbar-field-background-color-focus:#302e34 !important;
+    --toolbar-field-border-color:transparent !important;
+    --toolbar-field-border-color-focus:#c4b8da60 !important;
+    --focus-outline-color:#c8b7e5 !important;
+    --tab-min-height:34px !important;
+    --tab-margin-inline-inner:9px !important;
+    --tab-border-radius:17px !important;
+    --tab-hover-background-color:#ffffff0b !important;
+    --tab-selected-bgcolor:#29272d !important;
+    --tab-selected-textcolor:#ece8f0 !important;
+    --toolbarbutton-border-radius:99px !important;
+    --toolbarbutton-hover-background:#ffffff0d !important;
+    --toolbarbutton-active-background:#ffffff16 !important;
+    --chrome-content-separator-color:transparent !important;
+    --urlbar-height:30px !important;
+    --sidebar-expanded-launcher-width:200px !important;
+    & body, & #navigator-toolbox, & #nav-bar, & #sidebar-container, & #browser {
+      background:var(--vela-base) !important;
+      border:none !important;
+      box-shadow:none !important;
+    }
+    & #nav-bar {
+      padding-block:5px !important;
+      padding-inline:10px !important;
+      --toolbarbutton-inner-padding:6px !important;
+      --toolbarbutton-outer-padding:1px !important;
+    }
+    & #nav-bar .titlebar-buttonbox {align-items:center !important}
+    & #nav-bar .titlebar-button {
+      border-radius:50% !important;
+      width:28px !important;
+      height:28px !important;
+      min-height:0 !important;
+      padding:0 !important;
+      justify-content:center !important;
+      color:#bdb9c4 !important;
+      font-size:9px !important;
+    }
+    & #nav-bar .titlebar-close:hover {background:#663f49 !important;color:white !important}
+    & #vertical-spacer {width:5px !important}
+    & #nav-bar toolbarspring {max-width:16px !important;min-width:3px !important}
+    & #urlbar-container {margin-inline:8px !important}
+    & #urlbar {font-size:13px !important}
+    & #urlbar:not([open],[popover-open]) > .urlbar-background {
+      background:#2b292e !important;
+      border-radius:40px !important;
+      border:0 !important;
+      outline:0 !important;
+      box-shadow:none !important;
+    }
+    & #urlbar[focused]:not([open],[popover-open]) > .urlbar-background {
+      background:#302e34 !important;
+      box-shadow:inset 0 0 0 1px #ffffff12 !important;
+    }
+    & #urlbar .urlbar-input::placeholder {color:#ada8b5 !important}
+    & #urlbar:not([searchmode]) .searchmode-switcher:not([open]) {background:transparent !important}
+    & #urlbar:not([searchmode]) .searchmode-switcher-dropmarker {display:none !important}
+    & #sidebar-launcher-splitter {border-color:transparent !important;background:transparent !important}
+    & #sidebar-button:not(:hover) .toolbarbutton-icon {background:transparent !important}
+    & #sidebar-container {padding-block-start:4px !important}
+    & #sidebar-container:not([sidebar-launcher-expanded],[hidden]) {
+      min-width:var(--tab-collapsed-width,52px) !important;
+    }
+    & #vertical-tabs .tab-background {box-shadow:none !important;border-radius:20px !important}
+    & #vertical-tabs .tabbrowser-tab:is([selected],[visuallyselected]) .tab-background {
+      background:#29272d !important;
+      outline:none !important;
+    }
+    & #vertical-tabs .tabbrowser-tab:not([selected],[visuallyselected],:hover,[soundplaying]) .tab-icon-image {opacity:.72}
+    & #vertical-tabs :is(#tabs-newtab-button,#vertical-tabs-newtab-button) {color:#aaa6b1 !important}
+    & #tabbrowser-tabbox {
+      border:none !important;
+      outline:none !important;
+      box-shadow:none !important;
+    }
+  }
+
+  /* Only the empty input is reduced to a line. No site or permission UI is
+     removed on loaded pages. Keep the 30px hit area even in the resting state. */
+  :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen]) {
+    & #nav-bar:not(:hover):not(:has([open="true"],[aria-expanded="true"],:focus-visible:not(.urlbar-input))) {
+      & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
+           #PanelUI-button,#unified-extensions-button:not([attention]),#alltabs-button,
+           .titlebar-buttonbox-container):not(:focus-within) {opacity:0 !important}
+    }
+    & #nav-bar:not(:hover) #urlbar[pageproxystate="invalid"]:not([usertyping],[open],[popover-open],[searchmode],[vela-edit]):has(.urlbar-input:placeholder-shown) {
+      & > .urlbar-background {
+        inset-block:calc((var(--urlbar-height) - 15px)/2) !important;
+        background:#2b292e !important;
+        box-shadow:none !important;
+      }
+      & .urlbar-input::placeholder {color:transparent !important}
+      & .urlbar-input {caret-color:transparent !important}
+      & .searchmode-switcher:not([open]) {opacity:0 !important}
+    }
+    & :is(#ai-window-toggle,#smartwindow-group-tabs-button,#fxa-toolbar-menu-button:not([badge-status]),#alltabs-button) {
+      display:none !important;
+    }
+    & #unified-extensions-button:not([attention]):not([open]):not(:focus-within) {opacity:.65}
+    & #nav-bar:not(:hover) #unified-extensions-button:not([attention],[open]) {opacity:0 !important}
+  }
+}
+
+/* Reserve space for the actual 68px Windows corners, including when a
+   native theme, a private window or high-contrast mode is active. */
+:root[sizemode="normal"]:not([inFullscreen],[inDOMFullscreen],[popup-window]) {
+  & #nav-bar {
+    padding-inline:clamp(32px,3.8vw,46px) !important;
+    padding-block:6px 4px !important;
+  }
+  & #toolbar-menubar:not([inactive]) {padding-inline:56px !important}
+  & #sidebar-container {padding-block-end:38px !important}
+}
+:root:not([inFullscreen],[inDOMFullscreen],[chromehidden],[popup-window]) #tabbrowser-tabbox {
+  margin:0 12px 12px 1px !important;
+  overflow:clip !important;
+  --vela-page-corners:56px;
+  border-radius:var(--vela-page-corners) !important;
+  clip-path:inset(0 round var(--vela-page-corners));
+}
+/* Web popups have no sidebar. Keep both sides inset and leave a draggable
+   strip above the address and window controls, including at narrow widths. */
+:root[popup-window][customtitlebar]:not([inFullscreen],[inDOMFullscreen],[web-extension-popup-window],[chromeless-window]) {
+  & #nav-bar {
+    padding-block:12px 5px !important;
+    padding-inline:clamp(16px,5.6vw,36px) !important;
+    -moz-window-dragging:drag;
+  }
+  & #nav-bar :is(.titlebar-button,#urlbar-container,#PanelUI-button) {
+    -moz-window-dragging:no-drag;
+  }
+  & #urlbar-container {min-width:0 !important;margin-inline:0 4px !important}
+  & #nav-bar .titlebar-buttonbox-container {flex-shrink:0}
+  & #tabbrowser-tabbox {
+    margin:0 8px 8px !important;
+    overflow:clip !important;
+    --vela-popup-corner:clamp(20px,calc(11.111vw - 6px),60px);
+    border-radius:20px 20px var(--vela-popup-corner) var(--vela-popup-corner) !important;
+    clip-path:inset(0 round 20px 20px var(--vela-popup-corner) var(--vela-popup-corner));
+  }
+  @media (max-width:390px) {
+    & #nav-bar {padding-block-start:34px !important;padding-inline:10px !important}
+    & #nav-bar .titlebar-buttonbox-container {
+      position:absolute;
+      inset-block-start:5px;
+      inset-inline-end:24px;
+    }
+  }
+  /* Keep the native address and site identity readable even at rest. The
+     whole toolbar is the hover target, including the empty drag area. */
+  @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
+    &:not([privatebrowsingmode]) #nav-bar:not(:hover,:focus-within):not(:has(
+      [open="true"],[aria-expanded="true"],[attention],[popover-open],
+      #urlbar:is([focused],[usertyping],[open],[vela-edit])
+    )) {
+      padding-block:4px 0 !important;
+      & :is(#PanelUI-button,.titlebar-buttonbox-container,#star-button-box) {
+        opacity:0 !important;
+        pointer-events:none !important;
+      }
+      & #urlbar-container {
+        /* Half the width of the menu, gap and three 28px caption buttons. */
+        translate:61px 0;
+        @media (max-width:390px) {translate:19px 0}
+      }
+      & #urlbar:not([open],[popover-open]) > .urlbar-background {
+        inset-block:3px !important;
+        background:#242328 !important;
+      }
+    }
+  }
+  &[sizemode="maximized"] #tabbrowser-tabbox {
+    margin:0 6px 6px !important;
+    border-radius:16px !important;
+    clip-path:inset(0 round 16px);
+  }
+}
+:root[sizemode="maximized"] #tabbrowser-tabbox {
+  --vela-page-corners:16px !important;
+  border-radius:16px !important;
+  clip-path:inset(0 round 16px);
+  margin:0 6px 6px 0 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #nav-bar *,#urlbar > .urlbar-background {transition:none !important}
+}
+
+#nav-bar #taskbar-tabs-button,
+#nav-bar #permissions-granted-icon,
+#nav-bar #identity-permission-box:not([hasSharingIcon],[open="true"]):not(:has(.blocked-permission-icon[showing])),
+#statuspanel {
+  display:none !important;
+}
+#tabbrowser-tabbox {position:relative}
+@media (forced-colors:none) {
+  :root:not([privatebrowsingmode]) #tabbrowser-tabbox {
+    --tabpanel-background-color:var(--vela-base);
+    background-color:var(--vela-base);
+    isolation:isolate;
+  }
+}
+/* Material Symbols Rounded. Only change the artwork of native commands,
+   retaining Gecko's hit targets, window snap behavior and security states. */
+@media (forced-colors:none) {
+  #nav-bar {
+    & #sidebar-button {
+      list-style-image:url("symbols/dock_to_right.svg") !important;
+      &:is([sidebar-positionend],:-moz-locale-dir(rtl)) > .toolbarbutton-icon {scale:-1 1}
+      &[expanded] {fill:var(--toolbarbutton-icon-fill-attention)}
+    }
+    & .searchbar-search-icon {list-style-image:url("symbols/search.svg") !important}
+    & #back-button {list-style-image:url("symbols/arrow_back.svg") !important}
+    & #forward-button {list-style-image:url("symbols/arrow_forward.svg") !important}
+    & #reload-button {list-style-image:url("symbols/refresh.svg") !important}
+    & #stop-button {list-style-image:url("symbols/close.svg") !important}
+    & #unified-extensions-button:not([attention]) {list-style-image:url("symbols/extension.svg") !important}
+    & #PanelUI-menu-button:not([badge-status]) {list-style-image:url("symbols/more.svg") !important}
+    & #star-button {list-style-image:url("symbols/star.svg") !important}
+    & #star-button[starred] {list-style-image:url("symbols/star_fill1.svg") !important}
+    & #trust-icon-container.secure:not(.insecure,.inactive,.warning,.breached,.scanning,.file) {
+      list-style-image:url("symbols/verified_user.svg") !important;
+    }
+    & .titlebar-min {--vela-glyph:url("symbols/remove.svg")}
+    & .titlebar-max {--vela-glyph:url("symbols/check_box_outline_blank.svg")}
+    & .titlebar-restore {--vela-glyph:url("symbols/filter_none.svg")}
+    & .titlebar-close {--vela-glyph:url("symbols/close.svg")}
+    & .titlebar-button::before {
+      content:"" !important;
+      width:17px;
+      height:17px;
+      background-color:currentColor;
+      mask:var(--vela-glyph) center / contain no-repeat;
+    }
+  }
+  #vertical-tabs :is(#tabs-newtab-button,#vertical-tabs-newtab-button) {list-style-image:url("symbols/add.svg") !important}
+  #vertical-tabs .tab-close-button {list-style-image:url("symbols/close.svg") !important}
+}

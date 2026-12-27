@@ -1,0 +1,6 @@
+/* Keep native layout and hit testing, including the Figma files pane. */
+@media (forced-colors:none) {
+  :root, [data-vela-scrollpane] {scrollbar-color:transparent transparent !important}
+  /* Do not inherit transparency into scrolling lists and form controls. */
+  :root > *, [data-vela-scrollpane] > * {scrollbar-color:auto}
+}

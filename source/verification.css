@@ -1,0 +1,55 @@
+/* Google mixes fixed white surfaces with adaptive controls. Start with the
+   light palette so adaptive parts don't switch twice. Keep artwork, codes
+   and embedded documents out of the page's contrast reversal. */
+@-moz-document url-prefix("https://accounts.google.com/v3/signin/"),
+               url-prefix("https://accounts.google.com/signin/"),
+               url-prefix("https://accounts.google.com/ServiceLogin"),
+               url-prefix("https://accounts.google.com/AccountChooser"),
+               url-prefix("https://accounts.google.com/o/oauth2/") {
+  @media (forced-colors: none) {
+    :root {
+      color-scheme:only light !important;
+      background-color:black !important;
+    }
+    body {
+      background-color:white !important;
+      filter:invert(1) hue-rotate(180deg) !important;
+    }
+    :is(img, picture > img, video, canvas, iframe, svg[role="img"], svg[viewBox="0 0 48 48"]) {
+      filter:hue-rotate(-180deg) invert(1) !important;
+    }
+  }
+}
+
+/* Only the palette of the verification document. Keep the provider's layout,
+   focus indicators, challenge artwork and state cues intact. */
+@-moz-document domain("captcha-delivery.com") {
+  @media (forced-colors: none) {
+    html, body, body > main, body > div, .captcha, .captcha__main,
+    .captcha__container, .captcha__content, .captcha__wrapper,
+    .captcha__body, .captcha__header, #captcha__frame {
+      background-color:#141317 !important;
+      color:#ece8f0 !important;
+    }
+    h1, h2, h3, .captcha__title, .captcha__human, .captcha__description {
+      color:#ece8f0 !important;
+    }
+    .captcha__contact, .captcha__footer, .captcha__info, .captcha__explanation,
+    .captcha__why, .captcha__support, .captcha__details, footer, details,
+    section:has(ul), div:has(> ul), #captcha-container, .captcha__captcha {
+      background-color:#242228 !important;
+      border-color:#46434c !important;
+      color:#d5d0dc !important;
+    }
+    p, li, summary, strong, small {
+      color:#d5d0dc !important;
+    }
+    .sliderContainer, .sliderTrack {
+      background-color:#302e34 !important;
+      border-color:#605b69 !important;
+    }
+    .sliderText, .sliderContainer .text {color:#ece8f0 !important}
+    a:any-link {color:#cdb9ef !important}
+    hr {border-color:#46434c !important}
+  }
+}

@@ -1,0 +1,235 @@
+/* Applied only to browser chrome. Tab transitions use the selected Gecko
+   panel and the native address field, without changing the page document. */
+@media (prefers-reduced-motion:no-preference) {
+  :root {
+    --v-standard:cubic-bezier(.2,0,0,1);
+    --v-in:cubic-bezier(.05,.7,.1,1);
+    --v-out:cubic-bezier(.3,0,.8,.15);
+    --v-emphasized:linear(0, .002 2%, .01 5%, .038 9%, .085 12%, .17 15%, .36 19%, .54 23%, .70 29%, .82 37%, .905 47%, .956 59%, .988 76%, 1);
+    --v-spring:linear(0,.067 5%,.224 10%,.542 18%,.776 26%,.938 35%,1.012 45%,1.025 52%,1.016 62%,1.003 79%,1);
+    --v-state:150ms var(--v-standard);
+    --v-shape:300ms var(--v-emphasized);
+    --sidebar-motion-duration-enter:350ms !important;
+    --sidebar-motion-duration-exit:250ms !important;
+    --sidebar-panel-motion-duration-enter:400ms !important;
+    --sidebar-panel-motion-duration-exit:300ms !important;
+    --sidebar-panel-content-motion-duration-fade:180ms !important;
+    --sidebar-panel-content-motion-easing-fade:var(--v-standard) !important;
+    --sidebar-motion-easing:var(--v-emphasized) !important;
+  }
+  /* Reversible hover transitions. Entry has a short stagger, exit does not. */
+  #nav-bar :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
+      #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
+    transition:opacity 140ms var(--v-standard), translate 180ms var(--v-standard) !important;
+  }
+  :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen]) {
+    & #nav-bar:not(:hover):not(:has([open="true"],[aria-expanded="true"],:focus-visible:not(.urlbar-input))) {
+      & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,#PanelUI-button,
+          #unified-extensions-button:not([attention]),.titlebar-buttonbox-container):not(:focus-within) {
+        translate:0 -4px;
+      }
+    }
+    & #nav-bar:hover :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
+         #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
+      transition:opacity 170ms var(--v-in) var(--v-lag,0ms),translate 270ms var(--v-in) var(--v-lag,0ms) !important;
+    }
+  }
+  #forward-button,#PanelUI-button {--v-lag:16ms}
+  #back-button,.titlebar-buttonbox-container {--v-lag:30ms}
+  #sidebar-button {--v-lag:44ms}
+  :root[popup-window][customtitlebar]:not([privatebrowsingmode],[inFullscreen],[inDOMFullscreen],[web-extension-popup-window],[chromeless-window]) {
+    & #nav-bar {transition:padding-block 260ms var(--v-emphasized),opacity 150ms var(--v-standard) !important}
+    & #urlbar-container {transition:translate 280ms var(--v-emphasized) !important}
+    & #star-button-box {transition:opacity 150ms var(--v-standard) !important}
+  }
+
+  /* The hit area of the URL field stays at 30px even as the line opens. */
+  #nav-bar #urlbar:not([open],[popover-open]) > .urlbar-background {
+    transition:inset-block 310ms var(--v-emphasized),background-color 220ms var(--v-standard),
+      box-shadow 210ms var(--v-standard),border-radius var(--v-shape) !important;
+  }
+  #nav-bar #urlbar .urlbar-input::placeholder {transition:color 190ms var(--v-standard) !important}
+  @media (forced-colors:none) {
+    #urlbar .vela-domain-accent,
+    #urlbar > .urlbar-input-container::after {
+      position:absolute;
+      inset-inline:18%;
+      bottom:1px;
+      height:2px;
+      border-radius:999px;
+      background:linear-gradient(90deg,transparent,#d2bcfc 36% 64%,transparent);
+      transform-origin:50% 100%;
+      opacity:0;
+      pointer-events:none;
+    }
+    #urlbar > .urlbar-input-container::after {
+      content:"";
+      transform:scaleX(.12);
+      transition:opacity 270ms var(--v-standard),transform 380ms var(--v-standard);
+    }
+    #urlbar[vela-typing] > .urlbar-input-container::after {
+      opacity:.8;
+      transform:scaleX(1);
+      transition:opacity 120ms var(--v-in),transform 220ms var(--v-in);
+    }
+    #urlbar[vela-typing="compact"] > .urlbar-input-container::after {
+      transform:scaleX(.82);
+    }
+  }
+  #nav-bar #urlbar .searchmode-switcher {
+    transition:opacity 190ms var(--v-standard),scale 260ms var(--v-spring),background-color var(--v-state) !important;
+  }
+  #nav-bar:not(:hover) #urlbar[pageproxystate="invalid"]:not([usertyping],[open],[popover-open],[searchmode],[vela-edit]):has(.urlbar-input:placeholder-shown) .searchmode-switcher:not([open]) {
+    scale:.75;
+  }
+  #urlbar .urlbarView-results {animation:vela-results 230ms var(--v-in)}
+  .urlbarView-row,.urlbarView-row-inner,.urlbarView-row-button {
+    transition:background-color var(--v-state),color var(--v-state),border-radius var(--v-shape);
+  }
+  .urlbarView-row .urlbarView-favicon {transition:scale 240ms var(--v-spring)}
+  .urlbarView-row:is([selected],:hover) .urlbarView-favicon {scale:1.09}
+  #urlbar :is(.urlbar-page-action,.identity-box,#trust-icon-container,#star-button-box,.searchmode-switcher-content) {
+    transition:background-color var(--v-state),border-radius var(--v-shape),scale 210ms var(--v-spring);
+    &:active {scale:.88;transition-duration:75ms}
+  }
+  #star-button-box[starred] #star-button {animation:vela-star 340ms var(--v-standard)}
+
+  /* Press the painted icon without moving its clickable box. */
+  :is(#nav-bar,#PersonalToolbar,#vertical-tabs,findbar) :is(.toolbarbutton-icon,.toolbarbutton-badge-stack,.tab-close-button,.tab-icon-stack),
+  #nav-bar .titlebar-button, .findbar-closebutton {
+    transition:scale 250ms var(--v-spring),rotate 240ms var(--v-standard),
+      border-radius var(--v-shape),background-color var(--v-state),color var(--v-state),fill var(--v-state) !important;
+  }
+  :is(#nav-bar,#PersonalToolbar,#vertical-tabs,findbar) toolbarbutton:not([disabled]):hover > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack) {
+    scale:1.06;
+    border-radius:11px !important;
+  }
+  :is(#nav-bar,#PersonalToolbar,#vertical-tabs,findbar) toolbarbutton:not([disabled]):active > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack),
+  #nav-bar .titlebar-button:active,#vertical-tabs .tab-close-button:active {
+    scale:.87;
+    transition-duration:80ms !important;
+    border-radius:8px !important;
+  }
+  #vertical-tabs :is(#tabs-newtab-button,#vertical-tabs-newtab-button) {
+    transition:opacity 180ms var(--v-standard),background-color var(--v-state),border-radius var(--v-shape) !important;
+    &:hover {opacity:1 !important;border-radius:12px !important}
+    &:hover .toolbarbutton-icon {rotate:90deg}
+  }
+  #nav-bar #reload-button:not([disabled]):hover .toolbarbutton-icon {rotate:36deg}
+  #back-button:not([disabled]):hover .toolbarbutton-icon {translate:-1.5px 0}
+  #forward-button:not([disabled]):hover .toolbarbutton-icon {translate:1.5px 0}
+  #nav-bar :is(#back-button,#forward-button) .toolbarbutton-icon {
+    transition:translate 220ms var(--v-spring),scale 200ms var(--v-standard),background-color var(--v-state) !important;
+  }
+  #nav-bar #PanelUI-menu-button[open] .toolbarbutton-icon {rotate:90deg}
+  #nav-bar #sidebar-button[checked] .toolbarbutton-icon {scale:1.05}
+  #nav-bar .toolbarbutton-badge {animation:vela-pop 260ms var(--v-spring)}
+
+  #vertical-tabs .tab-background {
+    transition:background-color 180ms var(--v-standard),border-radius 280ms var(--v-emphasized),
+      scale 240ms var(--v-spring),outline-color var(--v-state) !important;
+  }
+  #vertical-tabs .tabbrowser-tab:hover .tab-background {border-radius:12px !important}
+  #vertical-tabs .tabbrowser-tab:active .tab-background {
+    scale:.94;
+    border-radius:10px !important;
+    transition-duration:80ms !important;
+  }
+  #vertical-tabs .tabbrowser-tab:not([selected]):hover .tab-icon-stack {scale:1.08}
+  #vertical-tabs .tabbrowser-tab:active .tab-icon-stack {scale:.9;transition-duration:80ms !important}
+  #vertical-tabs .tab-icon-image {transition:opacity 170ms var(--v-standard)}
+  #vertical-tabs .tab-close-button:hover {background-color:#ffffff16 !important}
+  #vertical-tabs tab-group .tab-group-label {transition:background-color var(--v-state),border-radius var(--v-shape),color var(--v-state)}
+  #vertical-tabs .tabbrowser-tab[muted] .tab-icon-overlay {animation:vela-pop 240ms var(--v-spring)}
+
+  /* Panels keep Firefox's native opening, focus and dismissal logic. */
+  :is(#appMenu-popup,#widget-overflow,#downloadsPanel,#unified-extensions-panel,#editBookmarkPanel,
+     #PanelUI-bookmarks,#PanelUI-history,#customizationui-widget-panel) {
+    --panelui-subview-transition-duration:280ms !important;
+    --animation-easing-function:var(--v-emphasized) !important;
+    --panel-border-radius:22px !important;
+    --panel-item-border-radius:13px !important;
+  }
+  :is(.subviewbutton,.panel-subview-footer-button,.panel-header > toolbarbutton,.downloadButton,
+       .unified-extensions-item-action-button,.bookmark-item,menuitem,menu,findbar toolbarbutton) {
+    transition:background-color var(--v-state),color var(--v-state),border-radius 230ms var(--v-standard) !important;
+  }
+  :is(.subviewbutton,.downloadButton,.bookmark-item,.panel-header > toolbarbutton) > :is(.toolbarbutton-icon,.toolbarbutton-text) {
+    transition:translate 220ms var(--v-standard),scale 220ms var(--v-spring);
+  }
+  :is(.subviewbutton,.bookmark-item):not([disabled]):hover > .toolbarbutton-icon {scale:1.07}
+  :is(.subviewbutton,.bookmark-item):not([disabled]):hover > .toolbarbutton-text {translate:2px 0}
+  :is(.subviewbutton,.downloadButton,.bookmark-item):active > .toolbarbutton-icon {scale:.86}
+  findbar:not([hidden]) .findbar-container {animation:vela-up 230ms var(--v-in)}
+  #sidebar-main,#sidebar-box {--animation-easing-function:var(--v-standard)}
+  #sidebar-launcher-splitter,#sidebar-splitter {transition:background-color var(--v-state)}
+  /* The pinned grid becomes a column. Move each pin to its new cell,
+     but keep the scrolling list a single layer regardless of tab count. */
+  :root:active-view-transition-type(vela-rail) {
+    --sidebar-motion-duration-enter:340ms !important;
+    --sidebar-motion-duration-exit:310ms !important;
+    --sidebar-motion-easing:cubic-bezier(.22,0,.12,1) !important;
+    & #vertical-tabs .tabbrowser-tab[pinned] {
+      view-transition-name:match-element;
+      view-transition-class:vela-pin;
+    }
+    & #vertical-tabs #tabbrowser-arrowscrollbox {view-transition-name:vela-list}
+    & #vertical-tabs #vertical-tabs-newtab-button {view-transition-name:vela-add}
+    &::view-transition-group(*.vela-pin) {z-index:3}
+    &::view-transition-group(vela-list),
+    &::view-transition-group(vela-add) {
+      z-index:2;
+      overflow:clip;
+    }
+    /* Reveal the labels through the moving edge, without scaling the text. */
+    &::view-transition-old(vela-list), &::view-transition-new(vela-list),
+    &::view-transition-old(vela-add), &::view-transition-new(vela-add) {
+      animation:none;
+      inline-size:auto;
+      block-size:auto;
+      inset-block:0 auto;
+      inset-inline:0 auto;
+    }
+    /* Blend back to the compact selection pill before the last few pixels
+       of a label are clipped. Both captures share the same icon positions. */
+    &:active-view-transition-type(expand)::view-transition-old(vela-list),
+    &:active-view-transition-type(expand)::view-transition-old(vela-add) {
+      animation:vela-rail-fade 105ms ease-out reverse both;
+    }
+    &:active-view-transition-type(expand)::view-transition-new(vela-list),
+    &:active-view-transition-type(expand)::view-transition-new(vela-add) {
+      animation:vela-rail-fade 105ms ease-in both;
+    }
+    &:active-view-transition-type(collapse)::view-transition-old(vela-list),
+    &:active-view-transition-type(collapse)::view-transition-old(vela-add) {
+      animation:vela-rail-fade 145ms ease-out 105ms reverse both;
+    }
+    &:active-view-transition-type(collapse)::view-transition-new(vela-list),
+    &:active-view-transition-type(collapse)::view-transition-new(vela-add) {
+      animation:vela-rail-fade 145ms ease-in 105ms both;
+    }
+    &::view-transition-group(tabbrowser-tabbox) {
+      overflow:clip;
+      border-radius:56px;
+    }
+    &[sizemode="maximized"]::view-transition-group(tabbrowser-tabbox) {border-radius:16px}
+  }
+  @keyframes vela-rail-fade {from {opacity:0} to {opacity:1}}
+  @keyframes vela-results {from {opacity:0;translate:0 5px} to {opacity:1;translate:0 0}}
+  @keyframes vela-up {from {opacity:0;translate:0 5px} to {opacity:1;translate:0 0}}
+  @keyframes vela-pop {from {opacity:0;scale:.63} to {opacity:1;scale:1}}
+  @keyframes vela-star {0% {scale:.72;rotate:-24deg} 58% {scale:1.18;rotate:7deg} 100% {scale:1;rotate:0deg}}
+}
+
+.vela-ink {
+  position:fixed; z-index:2147483640; pointer-events:none; user-select:none;
+  display:block; overflow:clip; contain:strict; border-radius:999px;
+  -moz-window-dragging:no-drag;
+}
+.vela-ink > span {
+  position:absolute;display:block;border-radius:50%;
+  background:var(--focus-outline-color,#d2bcfc);pointer-events:none;
+}
+@media (prefers-reduced-motion:reduce),(forced-colors:active) {
+  .vela-ink {display:none !important}
+}

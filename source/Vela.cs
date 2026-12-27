@@ -1,0 +1,286 @@
+using System;
+using System.IO;
+using System.Windows.Forms;
+using System.Reflection;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+[assembly:AssemblyTitle("Vela")]
+[assembly:AssemblyProduct("Vela Browser")]
+[assembly:AssemblyVersion("0.1.1.0")]
+static class Vela {
+    [STAThread]
+    static void Main(string[] args) {
+        try {
+            SetCurrentProcessExplicitAppUserModelID(args.Length==1 && args[0]=="--private-window"
+                ? "Vela.Browser.Desktop.Private" : "Vela.Browser.Desktop");
+            try {
+                if(!SetProcessDpiAwarenessContext(new IntPtr(-4)))SetProcessDpiAwarenessContext(new IntPtr(-3));
+            } catch(EntryPointNotFoundException) {SetProcessDPIAware();}
+            string root=AppDomain.CurrentDomain.BaseDirectory;
+            string engine=Path.Combine(root,"engine");
+            string ini=Path.Combine(engine,"browser","application.ini");
+            string exe=Path.Combine(engine,"firefox.exe");
+            if(!File.Exists(ini)||!File.Exists(exe)) throw new FileNotFoundException("Нет файлов движка в папке engine.");
+            string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Vela","Profile");
+            Directory.CreateDirectory(data);
+            string options="-app \""+ini+"\" -profile \""+data+"\"";
+            string stamp=Path.Combine(data,"vela-ui-version");
+            string revision=File.GetLastWriteTimeUtc(Path.Combine(engine,"browser","omni.ja")).Ticks.ToString();
+            bool refresh=!File.Exists(stamp)||File.ReadAllText(stamp)!=revision;
+            if(refresh)options+=" -purgecaches";
+            if(args.Length==1 && args[0]=="--private-window")options+=" -private-window";
+            else if(args.Length>0) {
+                Uri page;
+                if(Uri.TryCreate(args[0],UriKind.Absolute,out page) && (page.Scheme=="http"||page.Scheme=="https"))
+                    options+=" -url \""+page.AbsoluteUri.Replace("\"","%22")+"\"";
+            }
+            bool frameOnly=args.Length==1 && args[0]=="--frame-only";
+            using (Process child = frameOnly?null:Process.Start(new ProcessStartInfo(exe,options){WorkingDirectory=engine,UseShellExecute=false})) {
+                if(child!=null && refresh)File.WriteAllText(stamp,revision);
+                bool first;
+                using(var guard=new Mutex(true,@"Local\Vela.WindowFrame.79D0C6E2",out first)) {
+                    if(!first)return;
+                    try { new WindowFrame(exe).Run(); }
+                    finally { guard.ReleaseMutex(); }
+                }
+            }
+        } catch(Exception error) {MessageBox.Show(error.Message,"Vela", MessageBoxButtons.OK,MessageBoxIcon.Error);}
+    }
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int SetCurrentProcessExplicitAppUserModelID(string id);
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+}
+
+// Keep the window region in sync with Vela's own top-level Gecko windows.
+// The signed Gecko executables are left intact. No changes to the desktop theme.
+sealed class WindowFrame {
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
+    delegate bool Visit(IntPtr hwnd,IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit,IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int processId);
+    [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr hwnd,int index);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int length);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool repaint);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attribute,ref int value,int length);
+    [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int x1,int y1,int x2,int y2);
+    [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr region,int x,int y);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out Rect rect);
+    [StructLayout(LayoutKind.Sequential)] struct Point {public int x,y;}
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
+    static void SetFrameValue(IntPtr h,int attribute,int value) {
+        DwmSetWindowAttribute(h,attribute,ref value,4);
+    }
+    static void RemoveSystemFrame(IntPtr h) {
+        // Request a client-only frame before assigning the final shape.
+        // Never change DWM policy after SetWindowRgn: Windows can then
+        // replace the custom region with a rectangular legacy border.
+        SetFrameValue(h,38,1);   // DWMSBT_NONE
+        SetFrameValue(h,34,-2);  // DWMWA_COLOR_NONE
+        SetFrameValue(h,33,1);   // DWMWCP_DONOTROUND
+        SetFrameValue(h,2,1);    // DWMNCRP_DISABLED on this window only
+    }
+    static bool HasCurve(IntPtr h,int w,int height,int radius) {
+        IntPtr mask=CreateRectRgn(0,0,1,1);
+        if(mask==IntPtr.Zero)return true;
+        try {
+            int kind=GetWindowRgn(h,mask);
+            int d=radius/5;
+            return kind==3 && !PtInRegion(mask,d,d) && !PtInRegion(mask,w-1-d,d)
+                && !PtInRegion(mask,d,height-1-d) && !PtInRegion(mask,w-1-d,height-1-d)
+                && PtInRegion(mask,w/2,height/2);
+        } finally {DeleteObject(mask);}
+    }
+    readonly string engine;
+    readonly Dictionary<IntPtr,string> sizes=new Dictionary<IntPtr,string>();
+    readonly Dictionary<IntPtr,Edges> edges=new Dictionary<IntPtr,Edges>();
+    // The mask belongs to the window and moves with it. The fractional edge
+    // pixels are separate layered windows. Never chase a moving frame with them.
+    readonly HashSet<IntPtr> moving=new HashSet<IntPtr>();
+    readonly Dictionary<IntPtr,EdgePlacement> placement=new Dictionary<IntPtr,EdgePlacement>();
+    readonly Stopwatch clock=Stopwatch.StartNew();
+    void ClearEdges(IntPtr h){
+        Edges e;
+        if(edges.TryGetValue(h,out e)){e.Dispose();edges.Remove(h);}
+        placement.Remove(h);
+    }
+    void AlignEdges(IntPtr h,int x,int y,int right,int bottom,int radius) {
+        if(moving.Contains(h)){ClearEdges(h);return;}
+        EdgePlacement anchor;
+        if(!placement.TryGetValue(h,out anchor))placement[h]=anchor=new EdgePlacement();
+        if(!anchor.Ready(x,y,right,bottom,radius,clock.ElapsedMilliseconds)){
+            Edges old;
+            if(edges.TryGetValue(h,out old)){old.Dispose();edges.Remove(h);}
+            return;
+        }
+        Edges e;
+        if(!edges.TryGetValue(h,out e))edges[h]=e=new Edges();
+        e.Sync(h,x,y,right,bottom,radius);
+    }
+    readonly HashSet<IntPtr> current=new HashSet<IntPtr>();
+    readonly StringBuilder name=new StringBuilder(128);
+    // One launcher can serve more than one top-level Vela process. Scope both
+    // frame ownership and location events to the exact engine executable.
+    readonly Dictionary<int,Process> owners=new Dictionary<int,Process>();
+    readonly HashSet<int> visiblePids=new HashSet<int>();
+    bool OwnsProcess(int pid) {
+        Process owner;
+        try {
+            if(owners.TryGetValue(pid,out owner)) {
+                if(!owner.HasExited)return true;
+                ReleaseProcess(pid);
+            }
+            owner=Process.GetProcessById(pid);
+            try {
+                if(!String.Equals(owner.MainModule.FileName,engine,StringComparison.OrdinalIgnoreCase))return false;
+                owners.Add(pid,owner);
+                owner=null;
+                return true;
+            } finally {if(owner!=null)owner.Dispose();}
+        } catch(ArgumentException) {return false;}
+          catch(InvalidOperationException) {return false;}
+          catch(System.ComponentModel.Win32Exception) {return false;}
+    }
+    public WindowFrame(string enginePath){engine=enginePath;}
+    bool VisitWindow(IntPtr h,IntPtr data) {
+        int pid; GetWindowThreadProcessId(h,out pid);
+        if(!IsWindowVisible(h) || GetClassName(h,name,128)==0 || name.ToString()!="MozillaWindowClass")return true;
+        if(pid==0 || !OwnsProcess(pid))return true;
+        visiblePids.Add(pid);
+        current.Add(h);
+        if(IsIconic(h)){ClearEdges(h);return true;}
+        Rect r;
+        if(!GetWindowRect(h,out r))return true;
+        int w=r.right-r.left, height=r.bottom-r.top;
+        if(w<=0||height<=0)return true;
+        bool framed=(GetWindowLongW(h,-16)&0x00040000)!=0;
+        var screen=Screen.FromHandle(h).Bounds;
+        bool full=r.left<=screen.Left && r.top<=screen.Top && r.right>=screen.Right && r.bottom>=screen.Bottom;
+        if(full||IsZoomed(h)||!framed) {
+            ClearEdges(h);
+            if(sizes.Remove(h)) SetWindowRgn(h,IntPtr.Zero,true);
+            return true;
+        }
+        int dpi=96;
+        try {dpi=Math.Max(1,(int)GetDpiForWindow(h));}catch(EntryPointNotFoundException) {}
+        int radius=Math.Min(68*dpi/96,Math.Min(w/9,height/6));
+        Rect client;
+        Point start=new Point();
+        int x=0,y=0,right=w,bottom=height;
+        if(GetClientRect(h,out client) && ClientToScreen(h,ref start)) {
+            Rect now;
+            if(!GetWindowRect(h,out now)||now.left!=r.left||now.top!=r.top||now.right!=r.right||now.bottom!=r.bottom)return true;
+            int maxFrame=16*dpi/96;
+            // A real OS title bar must stay intact on dialogs without Gecko
+            // window controls. Do not cut halfway through its caption.
+            if(start.y-r.top>maxFrame) {
+                ClearEdges(h);
+                if(sizes.Remove(h)) SetWindowRgn(h,IntPtr.Zero,true);
+                return true;
+            }
+            x=Math.Min(maxFrame,Math.Max(0,start.x-r.left));
+            y=Math.Max(0,start.y-r.top);
+            right=Math.Min(w,Math.Max(w-maxFrame,start.x-r.left+client.right));
+            bottom=Math.Min(height,Math.Max(height-maxFrame,start.y-r.top+client.bottom));
+        }
+        // Clip any non-client pixels outside the real Gecko client area.
+        y=Math.Max(1,y);
+        string key=w+"x"+height+"@"+radius+" ("+x+","+y+","+right+","+bottom+")";
+        string last;
+        if(radius<2||right-x<radius*2+1||bottom-y<radius*2+1)return true;
+        if(sizes.TryGetValue(h,out last)&&last==key&&HasCurve(h,w,height,radius)){
+            AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius);
+            return true;
+        }
+        RemoveSystemFrame(h);
+        IntPtr shape=Edges.Solid(x,y,right,bottom,radius);
+        if(shape!=IntPtr.Zero) {
+            if(SetWindowRgn(h,shape,true)==0)DeleteObject(shape);
+            else {
+                sizes[h]=key;
+                AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius);
+            }
+        }
+        return true;
+    }
+    delegate void LocationCallback(IntPtr hook,uint type,IntPtr h,int obj,int child,uint tid,uint time);
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,LocationCallback callback,int pid,int thread,uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+    readonly Stopwatch empty=Stopwatch.StartNew();
+    bool opened,updating;
+    sealed class Hooks {
+        public IntPtr location,movement;
+    }
+    readonly Dictionary<int,Hooks> listeners=new Dictionary<int,Hooks>();
+    LocationCallback callback;
+    void OnLocation(IntPtr hook,uint type,IntPtr h,int obj,int child,uint thread,uint time){
+        if(type==0x000A || type==0x000B) {
+            if(type==0x000A && current.Contains(h))moving.Add(h);
+            else moving.Remove(h);
+            ClearEdges(h);
+            return;
+        }
+        if(obj!=0||child!=0||updating||!current.Contains(h))return;
+        updating=true;
+        try{VisitWindow(h,IntPtr.Zero);}finally{updating=false;}
+    }
+    void ReleaseProcess(int pid) {
+        Hooks hooks;
+        if(listeners.TryGetValue(pid,out hooks)) {
+            if(hooks.location!=IntPtr.Zero)UnhookWinEvent(hooks.location);
+            if(hooks.movement!=IntPtr.Zero)UnhookWinEvent(hooks.movement);
+            listeners.Remove(pid);
+        }
+        owners[pid].Dispose();
+        owners.Remove(pid);
+    }
+    void Listen(int pid) {
+        Hooks hooks;
+        if(!listeners.TryGetValue(pid,out hooks))listeners[pid]=hooks=new Hooks();
+        if(hooks.location==IntPtr.Zero)
+            hooks.location=SetWinEventHook(0x800B,0x800B,IntPtr.Zero,callback,pid,0,0);
+        if(hooks.movement==IntPtr.Zero)
+            hooks.movement=SetWinEventHook(0x000A,0x000B,IntPtr.Zero,callback,pid,0,0);
+    }
+    void RefreshFrames() {
+        if(updating)return;
+        updating=true;
+        try {
+            current.Clear();
+            visiblePids.Clear();
+            EnumWindows(VisitWindow,IntPtr.Zero);
+            foreach(int pid in new List<int>(owners.Keys))if(!visiblePids.Contains(pid))ReleaseProcess(pid);
+            foreach(int pid in visiblePids)Listen(pid);
+            foreach(var h in new List<IntPtr>(sizes.Keys))if(!current.Contains(h)){ClearEdges(h);sizes.Remove(h);}
+            moving.RemoveWhere(h=>!current.Contains(h));
+            if(current.Count>0) {
+                empty.Restart();opened=true;
+            } else {
+                sizes.Clear();
+                if(empty.ElapsedMilliseconds>(opened?2600:35000))Application.ExitThread();
+            }
+        } finally {updating=false;}
+    }
+    public void Run() {
+        callback=OnLocation;
+        using(var timer=new System.Windows.Forms.Timer{Interval=140}) {
+            timer.Tick+=delegate{RefreshFrames();};
+            timer.Start();
+            try {Application.Run();}
+            finally {
+                foreach(int pid in new List<int>(owners.Keys))ReleaseProcess(pid);
+                foreach(var e in edges.Values)e.Dispose();
+            }
+        }
+    }
+}

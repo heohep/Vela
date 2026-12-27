@@ -1,0 +1,18 @@
+/* Included in the internal settings and library panels only. */
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  @keyframes vela-pane-enter {from{opacity:.35;translate:0 6px}to{opacity:1;translate:0 0}}
+  @keyframes vela-section-enter {from{opacity:.25;translate:4px 0}to{opacity:1;translate:0 0}}
+  :is(setting-pane:not([hidden]),#mainPrefPane > .subcategory:not([hidden]),.sidebar-panel-header) {
+    animation:vela-pane-enter 260ms cubic-bezier(.05,.7,.1,1);
+  }
+  :is(#categories,.sidebar-panel-list,.sidebar-panel-content) {
+    animation:vela-section-enter 300ms cubic-bezier(.05,.7,.1,1);
+  }
+  :is(.category,moz-button,moz-toggle,button,.sidebar-panel-list-item,.sidebar-panel-header-button,richlistitem) {
+    transition:background-color 160ms cubic-bezier(.2,0,0,1),color 160ms cubic-bezier(.2,0,0,1),
+      border-radius 220ms cubic-bezier(.2,0,0,1),scale 230ms cubic-bezier(.05,.7,.1,1);
+  }
+  :is(.category,moz-button,moz-toggle,button,.sidebar-panel-header-button):not([disabled]):active {
+    scale:.965;transition-duration:75ms;
+  }
+}

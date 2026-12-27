@@ -1,0 +1,14 @@
+/* Leave only the tabs in both widths of the vertical strip. */
+@media (forced-colors:none) {
+  moz-button[view="viewHistorySidebar"] {--button-icon-content:url("chrome://browser/content/vela/symbols/history.svg") !important}
+  moz-button[view="viewBookmarksSidebar"] {--button-icon-content:url("chrome://browser/content/vela/symbols/bookmark.svg") !important}
+  moz-button[view="viewCustomizeSidebar"] {--button-icon-content:url("chrome://browser/content/vela/symbols/settings.svg") !important}
+}
+@media -moz-pref("sidebar.verticalTabs") {
+  :host(:not([expanded])) {
+    min-width:var(--tab-collapsed-width,52px) !important;
+  }
+  :host :is(.buttons-wrapper,.actions-list,.bottom-actions,#sidebar-tools-and-extensions-splitter) {
+    display:none !important;
+  }
+}
