@@ -1,4 +1,4 @@
-/* Vela motion for browser chrome only. None of the handlers intercept input. */
+/* Vela motion for browser chrome only. */
 (() => {
   "use strict";
   if (document.documentURI !== "chrome://browser/content/browser.xhtml") return;
@@ -114,6 +114,48 @@
     typingTimer=setTimeout(clearTyping,230);
   },true);
 
+  // Keep the tab grid at its final layout while the space it occupies changes
+  // with the launcher snapshot. The web viewport receives real resize events.
+  let resizeMotion, resizing;
+  window.VelaResizePage = transition => {
+    const root = document.documentElement;
+    const rail = document.getElementById("sidebar-container");
+    if (!rail || !ready() || root.hasAttribute("sidebar-expand-on-hover")) return;
+    const edge = root.hasAttribute("sidebar-positionend") ? "marginInlineStart" : "marginInlineEnd";
+    // A second click skips the previous view transition. Hold the current
+    // width until the replacement takes over to avoid a full-width flash.
+    resizing = transition;
+    if (resizeMotion) {
+      // pause() alone can advance another frame before taking effect.
+      const position = resizeMotion.currentTime;
+      resizeMotion.pause();
+      resizeMotion.currentTime = position;
+    }
+    const footprint = () => rail.getBoundingClientRect().width + (parseFloat(getComputedStyle(rail)[edge]) || 0);
+    const start = footprint();
+    const cleanup = () => {
+      if (resizing !== transition) return;
+      resizeMotion?.cancel();
+      resizeMotion = resizing = null;
+    };
+    transition.finished.then(cleanup,cleanup);
+    transition.updateCallbackDone.then(() => {
+      if (resizing !== transition || !ready()) return;
+      resizeMotion?.cancel();
+      const width = rail.getBoundingClientRect().width;
+      if (!width || Math.abs(start - footprint()) < 1) return;
+      const style = getComputedStyle(root);
+      const duration = parseFloat(style.getPropertyValue("--vela-rail-duration"));
+      const easing = style.getPropertyValue("--vela-rail-ease").trim();
+      if (!duration || !easing) return;
+      const animation = rail.animate([{[edge]:start-width+"px"},{}],
+        {duration,easing,fill:"backwards",id:"vela-page-resize"});
+      resizeMotion = animation;
+      animation.pause();
+      transition.ready.then(() => animation.play(), () => animation.cancel());
+    },cleanup);
+  };
+
   // Use the live incoming panel, never a copy of the previous page or URL.
   // Firefox may finish switching before TabSelect (warm tab) or afterwards.
   let pageMotion, domainMotion, shieldMotion, accentMotion, pending, lastSwitch=-Infinity;
@@ -228,6 +270,43 @@
       motion(el,"reorder",[{scale:".85"},{scale:"1.075",offset:.6},{scale:"1"}],280,standard);
     },true);
   }
+  // Gecko empties the palette synchronously in exit(). Reverse the entrance
+  // before Done or Escape, leaving tab changes and shutdown synchronous.
+  const toolbox=document.getElementById("navigator-toolbox");
+  toolbox.addEventListener("customizationready",()=>{
+    const editor=document.getElementById("customization-container");
+    if(!editor || reduced.matches || contrast.matches || document.hidden)return;
+    const session=new AbortController();
+    const {signal}=session;
+    let closing=false;
+    const reveal=editor.animate([
+      {opacity:0,transform:"scale(.974)"},
+      {opacity:1,transform:"scale(1)"}
+    ],{duration:210,easing:"cubic-bezier(.25,0,.2,1)",fill:"backwards",id:"vela-editor"});
+    active.add(reveal);
+    function close(event){
+      if(event.defaultPrevented || editor.hidden || document.hidden || reduced.matches || contrast.matches)return;
+      if(event.type==="click"){
+        if(event.target.id!=="customization-done-button" || event.button!==0)return;
+      }else if(event.key!=="Escape" || document.querySelector("menupopup[open],panel[panelopen]"))return;
+      event.preventDefault();
+      event.stopPropagation();
+      if(closing)return;
+      closing=true;
+      reveal.reverse();
+      const finish=()=>{
+        if(!signal.aborted && !editor.hidden)window.gCustomizeMode.exit();
+      };
+      reveal.finished.then(finish,finish);
+    }
+    editor.addEventListener("click",close,{capture:true,signal});
+    document.addEventListener("keypress",close,{capture:true,signal});
+    toolbox.addEventListener("aftercustomization",()=>{
+      session.abort();
+      active.delete(reveal);
+      reveal.cancel();
+    },{once:true});
+  });
   const panels=new Set(["appMenu-popup","widget-overflow","downloadsPanel","unified-extensions-panel",
     "editBookmarkPanel","customizationui-widget-panel","allTabsMenu-allTabsView"]);
   document.addEventListener("popupshowing",e=>{
@@ -245,11 +324,163 @@
     const view=e.target.querySelector("panelmultiview,.panel-subview-body,#editBookmarkPanelContent");
     slots.get(view)?.get("panel")?.cancel();
   },true);
+  // Give the launcher the same progress as the composited UI. No frame
+  // bridge is needed for maximized windows or the headless test runner.
+  const windowInset=210; // 2.1% per edge, in ten-thousandths of the client size.
+  const auxiliary="[popup-window],[chromehidden],[web-extension-popup-window]";
+  function frameBridge(prepare=false){
+    if(Services.appinfo.OS!=="WINNT" || window.windowState!==window.STATE_NORMAL)return null;
+    let lib;
+    try {
+      const handle=window.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow).nativeHandle;
+      if(!Number(handle))return null;
+      const {ctypes}=ChromeUtils.importESModule("resource://gre/modules/ctypes.sys.mjs");
+      lib=ctypes.open("user32.dll");
+      const notify=lib.declare("NotifyWinEvent",ctypes.winapi_abi,ctypes.void_t,
+        ctypes.uint32_t,ctypes.uintptr_t,ctypes.int32_t,ctypes.int32_t);
+      const hwnd=ctypes.uintptr_t(Number(handle));
+      let release;
+      if(prepare){
+        const prop="Vela.InitialInset";
+        const put=lib.declare("SetPropW",ctypes.winapi_abi,ctypes.int32_t,
+          ctypes.uintptr_t,ctypes.char16_t.ptr,ctypes.uintptr_t);
+        const remove=lib.declare("RemovePropW",ctypes.winapi_abi,ctypes.uintptr_t,
+          ctypes.uintptr_t,ctypes.char16_t.ptr);
+        if(put(hwnd,prop,windowInset))release=()=>remove(hwnd,prop);
+      }
+      let previous=-1;
+      return {
+        release(){release?.();release=null;},
+        set(value,force=false){
+          if(force || value!==previous)notify(0x01A7,hwnd,0,value);
+          previous=value;
+        },
+        dispose(){this.release();lib.close();}
+      };
+    }catch(error){
+      lib?.close();
+      console.warn("Vela frame motion",error);
+      return null;
+    }
+  }
+  // The HWND exists before the first layout. Give the launcher time to
+  // install the initial mask before Windows presents a full-size frame.
+  let initialFrame;
+  window.addEventListener("MozBeforeInitialXULLayout",()=>{
+    if(!reduced.matches && !contrast.matches && !document.documentElement.matches(auxiliary)){
+      initialFrame=frameBridge(true);
+    }
+  },{once:true});
+  window.addEventListener("unload",()=>initialFrame?.dispose(),{once:true});
   window.addEventListener("load",()=>{
-    if(!ready())return;
-    const bar=document.querySelector("#urlbar .urlbar-background");
-    motion(bar,"launch",[{scale:".86 1",opacity:.15},{scale:"1 1",opacity:1}],400,emphasized);
-    const rail=document.getElementById("vertical-tabs");
-    motion(rail,"rail",[{opacity:0,translate:"-6px 0"},{opacity:1,translate:"0 0"}],320,decel,50);
+    if(document.documentElement.matches(auxiliary)){
+      initialFrame?.dispose();
+      initialFrame=null;
+      return;
+    }
+    let current,closing=false;
+    const allowed=()=>ready() && !Services.startup.shuttingDown &&
+      window.windowState!==window.STATE_MINIMIZED &&
+      !document.documentElement.matches("[inDOMFullscreen],[inFullscreen],[window-modal-open]");
+    function play(exit,complete){
+      const from=current?.amount() ?? (exit?0:1);
+      current?.cancel();
+      const duration=exit?180:300;
+      const frame=initialFrame || frameBridge();
+      initialFrame=null;
+      const key=value=>({transform:"scale("+(1-2*windowInset/10000*value)+")",opacity:1-.86*value});
+      const end=exit?1:0;
+      const animation=document.body.animate([key(from),key(end)],{
+        duration,easing:exit?"cubic-bezier(.3,0,.8,.15)":"cubic-bezier(.24,0,.2,1)",
+        fill:"both",id:exit?"vela-window-close":"vela-window-open"
+      });
+      active.add(animation);
+      let raf,timeout,finished=false;
+      const amount=()=>from+(end-from)*(animation.effect.getComputedTiming().progress??0);
+      function sync(){
+        frame.set(Math.round(windowInset*amount()));
+        raf=requestAnimationFrame(sync);
+      }
+      function cancel(){
+        if(current?.cancel!==cancel)return;
+        current=null;
+        clearTimeout(timeout);
+        cancelAnimationFrame(raf);
+        if(!window.closed)frame?.set(0);
+        frame?.dispose();
+        active.delete(animation);
+        animation.cancel();
+      }
+      function finish(){
+        if(finished || current?.cancel!==cancel)return;
+        finished=true;
+        clearTimeout(timeout);
+        if(!exit){cancel();return;}
+        frame?.set(windowInset);
+        // A cancelled quit, unload prompt or policy must leave a usable window.
+        timeout=setTimeout(cancel,240);
+        complete();
+      }
+      current={amount,cancel};
+      if(exit){
+        if(frame)sync();
+        timeout=setTimeout(finish,duration+120);
+      }else{
+        // A cold startup can occupy the main thread through the entire first
+        // refresh. Hold the first pose until the window can present frames.
+        animation.pause();
+        animation.currentTime=0;
+        frame?.set(windowInset);
+        timeout=setTimeout(cancel,900);
+        raf=requestAnimationFrame(()=>{
+          frame?.set(windowInset,true);
+          raf=requestAnimationFrame(()=>{
+            frame?.set(windowInset,true);
+            frame?.release();
+            animation.play();
+            if(frame)sync();
+          });
+        });
+      }
+      animation.finished.then(finish,finish);
+    }
+    if(allowed())play(false);
+    else {
+      initialFrame?.dispose();
+      initialFrame=null;
+    }
+    function close(event,quit){
+      if(closing)return true;
+      if(!allowed())return false;
+      closing=true;
+      const commit=()=>{
+        if(window.closed)return;
+        try {
+          if(quit)goQuitApplication(event);
+          else BrowserCommands.tryToCloseWindow(event);
+        }finally{
+          closing=false;
+          if(!window.closed && !Services.startup.shuttingDown)current?.cancel();
+        }
+      };
+      try {play(true,commit);}
+      catch(error){current?.cancel();closing=false;return false;}
+      return true;
+    }
+    window.addEventListener("command",event=>{
+      if(!event.isTrusted || event.defaultPrevented)return;
+      const id=event.target.id;
+      if(id!=="cmd_closeWindow" && id!=="cmd_quitApplication")return;
+      if(close(event,id==="cmd_quitApplication")){
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },true);
+    const nativeClose=window.onclose;
+    if(nativeClose===window.WindowIsClosing){
+      window.onclose=event=>close(event,false)?false:nativeClose.call(window,event);
+    }
+    window.addEventListener("DOMWillOpenModalDialog",()=>current?.cancel(),true);
+    window.addEventListener("unload",()=>current?.cancel(),{once:true});
   },{once:true});
 })();

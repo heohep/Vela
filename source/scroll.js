@@ -153,7 +153,15 @@
     window.addEventListener("unload",()=>rootObserver.disconnect(),{once:true});
     syncDialog();
   } else {
-    new ResizeObserver(resize).observe(box);
+    // The arc depends on height and corner radii. The content actor already
+    // reports changes to scroll range as the tab rail changes page width.
+    let lastHeight;
+    new ResizeObserver(([entry]) => {
+      const height = entry.contentRect.height;
+      if (height === lastHeight) return;
+      lastHeight = height;
+      resize();
+    }).observe(box);
     window.addEventListener("load",()=>{
       gBrowser.tabContainer.addEventListener("TabSelect",()=>{reset();measure()});
       gBrowser.addProgressListener({

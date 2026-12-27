@@ -36,6 +36,10 @@ pref("browser.tabs.inTitlebar", 1);
 pref("widget.windows.mica", false);
 pref("widget.windows.mica.toplevel-backdrop", 1);
 pref("browser.tabs.hoverPreview.enabled", false);
+// Keep translation available from the address bar and menu on demand.
+pref("browser.translations.automaticallyPopup", false);
+// Skip article detection and keep the Reader View action and F9 disabled.
+pref("reader.parse-on-load.enabled", false);
 pref("browser.startup.homepage", "about:newtab");
 // Restore the last regular session, including the selected tab.
 pref("browser.startup.page", 3);

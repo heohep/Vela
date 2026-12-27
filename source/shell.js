@@ -1,12 +1,14 @@
 // Match the AppUserModelID on Vela's launcher and Windows shortcuts.
 (() => {
-  // The main menu is instantiated lazily. Listen on the chrome document
-  // so keyboard activation and pointer clicks use the same command.
-  document.addEventListener("command", event => {
-    if (event.target.id === "vela-sidebar-settings") {
-      SidebarController.toggle("viewCustomizeSidebar");
+  // Tabs saved before Reader View was disabled may still point to about:reader.
+  // Let Gecko return to the original page using its own history handling.
+  document.addEventListener("SSTabRestored", event => {
+    const global = event.target.linkedBrowser?.browsingContext?.currentWindowGlobal;
+    if (global?.documentURI.spec.startsWith("about:reader?url=") &&
+        !Services.prefs.getBoolPref("reader.parse-on-load.enabled", true)) {
+      global.getActor("AboutReader").leaveReaderMode();
     }
-  }, true);
+  });
   if (Services.appinfo.OS !== "WINNT" ||
       Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless) return;
   const launcher = Services.dirsvc.get("XREExeF", Ci.nsIFile).parent.parent;

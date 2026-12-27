@@ -29,10 +29,7 @@
       transition:opacity 220ms var(--v-in) var(--v-lag,0ms) !important;
     }
     & #urlbar-container {
-      transition:margin-inline-start 310ms cubic-bezier(.22,0,.12,1) !important;
-    }
-    &:has(#sidebar-container[sidebar-launcher-expanded]:not([hidden],[sidebar-positionend])) #urlbar-container {
-      transition-duration:340ms !important;
+      transition:margin-inline-start var(--vela-rail-duration,310ms) var(--vela-rail-ease,var(--v-standard)) !important;
     }
   }
   #forward-button,#PanelUI-button {--v-lag:16ms}
@@ -138,6 +135,40 @@
   #vertical-tabs .tabbrowser-tab[muted] .tab-icon-overlay {animation:vela-pop 240ms var(--v-spring)}
 
   /* Panels keep Firefox's native opening, focus and dismissal logic. */
+  /* Animate the complete editor once, including its palette. */
+  :root[customizing] #customization-palette {
+    transition:none;
+    opacity:1;
+  }
+  #full-page-translations-panel {
+    --panel-motion-duration-enter:0ms;
+    --panel-motion-duration-exit:110ms;
+    --panel-motion-duration-fade:90ms;
+    --panel-motion-easing:var(--v-standard);
+    &[animate="open"]::part(content) {
+      transform-origin:var(--panel-animation-origin-x,100%) var(--panel-animation-origin-y,0%);
+      animation:vela-translate-panel 270ms var(--v-in);
+    }
+    &[animate="open"] :is(.translations-panel-content,.translations-panel-footer) {
+      animation:vela-translate-row 200ms var(--v-standard) 35ms backwards;
+    }
+    &[animate="open"] .translations-panel-footer {animation-delay:65ms}
+    & #full-page-translations-panel-lang-selection > menulist {
+      transition:background-color var(--v-state),border-color var(--v-state);
+    }
+    & .translations-panel-footer > moz-button {
+      transition:scale 180ms var(--v-standard);
+      &:active:not([disabled]) {scale:.96}
+    }
+  }
+  @keyframes vela-translate-panel {
+    from {opacity:.12;transform:scale(.88,.78)}
+    to {opacity:1;transform:scale(1)}
+  }
+  @keyframes vela-translate-row {
+    from {opacity:0;translate:0 -6px}
+    to {opacity:1;translate:0 0}
+  }
   :is(#appMenu-popup,#widget-overflow,#downloadsPanel,#unified-extensions-panel,#editBookmarkPanel,
      #PanelUI-bookmarks,#PanelUI-history,#customizationui-widget-panel) {
     --panelui-subview-transition-duration:280ms !important;
@@ -161,15 +192,21 @@
   /* The first pin stays at the top. Pair its surface and icon separately so
      only the surface changes width. Other pins fade through in place. */
   :root:active-view-transition-type(vela-rail) {
-    --sidebar-motion-duration-enter:340ms !important;
-    --sidebar-motion-duration-exit:310ms !important;
-    --sidebar-motion-easing:cubic-bezier(.22,0,.12,1) !important;
     & #pinned-tabs-container .tabbrowser-tab:nth-child(1 of .tabbrowser-tab:not([hidden],[closing])) {
       & .tab-background {view-transition-name:vela-first-surface}
       & .tab-icon-stack {view-transition-name:vela-first-icon}
     }
-    &::view-transition-group(vela-first-surface) {
-      z-index:3;
+    /* M3 Expressive spatial springs for the pin and its inner surface. */
+    --vela-first-spatial:linear(0,.014 2%,.051 4%,.169 8%,.313 12%,.46 16%,.594 20%,
+      .708 24%,.8 28%,.872 32%,.924 36%,.962 40%,.986 44%,1.002 48%,1.01 52%,
+      1.015 60%,1.012 68%,1.006 80%,1.002 92%,1);
+    &::view-transition-group(vela-first-surface), &::view-transition-group(vela-first-icon) {
+      animation-timing-function:var(--vela-first-spatial) !important;
+    }
+    &::view-transition-group(vela-first-surface) {z-index:3}
+    &::view-transition-image-pair(vela-first-surface) {
+      animation:vela-first-shape var(--vela-rail-duration) var(--v-standard) both;
+      transform-origin:center;
       border-radius:999px;
       overflow:clip;
     }
@@ -177,53 +214,91 @@
     /* Reveal the wide snapshot through the moving round clip. The icon
        remains at its native size, including its audio badge. */
     &::view-transition-new(vela-first-icon) {animation:none}
-    &::view-transition-old(vela-first-surface), &::view-transition-new(vela-first-surface) {
+    &::view-transition-old(vela-first-surface), &::view-transition-new(vela-first-surface),
+    &::view-transition-old(vela-selection), &::view-transition-new(vela-selection) {
       animation:none;
-      object-fit:none;
+      object-fit:cover;
       object-position:center;
       inline-size:100%;
       block-size:100%;
     }
     &:active-view-transition-type(expand)::view-transition-old(vela-first-surface),
     &:active-view-transition-type(collapse)::view-transition-new(vela-first-surface),
+    &:active-view-transition-type(expand)::view-transition-old(vela-selection),
+    &:active-view-transition-type(collapse)::view-transition-new(vela-selection),
     &::view-transition-old(vela-first-icon) {display:none}
     & #sidebar-container:not([sidebar-launcher-expanded]) #pinned-tabs-container .tabbrowser-tab:not([hidden],[closing]) ~ .tabbrowser-tab,
     & #sidebar-container[sidebar-launcher-expanded] #pinned-tabs-container .tabbrowser-tab:not([hidden],[closing]) ~ .tabbrowser-tab > .tab-stack {
       view-transition-name:match-element;
       view-transition-class:vela-pin;
     }
-    /* Material Fade Through. The 35% handoff is in eased progress, at
-       ~16.1% of the actual duration. Use individual compositor animations
-       for the two opacity ranges and the full emphasized scale curve. */
-    --vela-pin-duration:450ms;
-    --vela-pin-ease:linear(0,.013 4%,.056 8%,.093 10%,.146 12%,.222 14%,.273 15%,.34 16%,
-      .4 16.67%,.519 18%,.635 20%,.706 22%,.772 25%,.817 28%,.86 32%,.917 41%,.956 52%,.987 70%,1);
-    &:has(#pinned-tabs-container:not(:empty)) {
-      --sidebar-motion-duration-enter:var(--vela-pin-duration) !important;
-      --sidebar-motion-duration-exit:var(--vela-pin-duration) !important;
-      --sidebar-motion-easing:var(--vela-pin-ease) !important;
+    /* M3 Expressive spatial spring (damping ratio .8), normalized to the
+       first point of rest. Avoid crossing site breakpoints a second time
+       as the spring settles. The rail, page and URL field share this curve. */
+    --vela-rail-duration:220ms;
+    --vela-rail-ease:linear(0,.0013 1%,.0051 2%,.0112 3%,.0193 4%,.0293 5%,.0411 6%,
+      .069 8%,.1018 10%,.1385 12%,.1781 14%,.2197 16%,.3062 20%,.3933 24%,.4775 28%,
+      .5567 32%,.6292 36%,.6942 40%,.7516 44%,.8013 48%,.8436 52%,.8792 56%,.9085 60%,
+      .9324 64%,.9514 68%,.9662 72%,.9776 76%,.9859 80%,.9919 84%,.9959 88%,.9984 92%,.9996 96%,1);
+    --sidebar-motion-duration-enter:var(--vela-rail-duration) !important;
+    --sidebar-motion-duration-exit:var(--vela-rail-duration) !important;
+    --sidebar-motion-easing:var(--vela-rail-ease) !important;
+    /* Firefox retains the wider launcher capture at its intrinsic width.
+       Keep it off the live page, including both rounded corners. The
+       browser underneath already paints the same sidebar background. */
+    &:not([privatebrowsingmode]) #sidebar-container {
+      background-color:transparent !important;
+    }
+    &::view-transition-group(sidebar-launcher),
+    &::view-transition-image-pair(sidebar-launcher) {
+      overflow:clip;
+      clip-path:inset(0);
+    }
+    /* A single pin fills the rail. Match its outer edge to the page
+       while keeping the small horizontal compression inside the pill. */
+    &:has(#pinned-tabs-container .tabbrowser-tab:only-child) {
+      --vela-first-spatial:var(--vela-rail-ease);
     }
     & #vertical-tabs #tabbrowser-arrowscrollbox {view-transition-name:vela-list}
     & #vertical-tabs #vertical-tabs-newtab-button {view-transition-name:vela-add}
+    /* Morph the selection separately so the round end travels with the
+       tab instead of cutting through an already full-width background. */
+    & #tabbrowser-tabs:not([overflow]) #tabbrowser-arrowscrollbox
+        .tabbrowser-tab[visuallyselected]:not([pinned],[hidden],[closing]) .tab-background {
+      view-transition-name:vela-selection;
+    }
+    &::view-transition-group(vela-selection) {
+      z-index:2;
+      border-radius:999px;
+      overflow:clip;
+    }
     &::view-transition-group(*.vela-pin) {
       animation:none;
       z-index:3;
     }
+    /* Fade Through changes layers at 35% of the distance (22% of time). */
     &::view-transition-old(*.vela-pin) {
-      animation:vela-pin-out var(--vela-pin-duration)
-        linear(0,.037 4%,.161 8%,.267 10%,.417 12%,.635 14%,.78 15%,1 16.12% 100%) both;
+      animation:vela-pin-out var(--vela-rail-duration)
+        linear(0,.055 4%,.197 8%,.396 12%,.628 16%,.875 20%,1 22% 100%) both;
     }
     &::view-transition-new(*.vela-pin) {
       transform-origin:center;
-      animation:vela-rail-fade var(--vela-pin-duration)
-        linear(0 0% 16.12%,.077 16.67%,.26 18%,.439 20%,.548 22%,.649 25%,.719 28%,
-          .784 32%,.872 41%,.933 52%,.98 70%,1) both,
-        vela-pin-in var(--vela-pin-duration) var(--vela-pin-ease) both;
+      animation:vela-rail-fade var(--vela-rail-duration)
+        linear(0 0% 22%,.067 24%,.196 28%,.318 32%,.43 36%,.53 40%,.694 48%,
+          .814 56%,.896 64%,.948 72%,.978 80%,.994 88%,1) both,
+        vela-pin-in var(--vela-rail-duration) var(--vela-rail-ease) both;
     }
     &::view-transition-group(vela-list),
     &::view-transition-group(vela-add) {
-      z-index:2;
+      z-index:3;
       overflow:clip;
+    }
+    /* Let the page move first, then open the tab surfaces and labels
+       together. On collapse the page edge sets the available width. */
+    &:active-view-transition-type(expand)::view-transition-group(vela-selection),
+    &:active-view-transition-type(expand)::view-transition-group(vela-list),
+    &:active-view-transition-type(expand)::view-transition-group(vela-add) {
+      animation-timing-function:cubic-bezier(.36,0,.28,1) !important;
     }
     /* Reveal the labels through the moving edge, without scaling the text. */
     &::view-transition-old(vela-list), &::view-transition-new(vela-list),
@@ -234,31 +309,38 @@
       inset-block:0 auto;
       inset-inline:0 auto;
     }
-    /* Blend back to the compact selection pill before the last few pixels
-       of a label are clipped. Both captures share the same icon positions. */
+    /* Complementary fades keep the icons solid as titles appear. */
     &:active-view-transition-type(expand)::view-transition-old(vela-list),
     &:active-view-transition-type(expand)::view-transition-old(vela-add) {
-      animation:vela-rail-fade 105ms ease-out reverse both;
+      animation:vela-label-out 160ms cubic-bezier(.3,0,.25,1) 28ms both;
     }
     &:active-view-transition-type(expand)::view-transition-new(vela-list),
     &:active-view-transition-type(expand)::view-transition-new(vela-add) {
-      animation:vela-rail-fade 105ms ease-in both;
+      animation:vela-rail-fade 160ms cubic-bezier(.3,0,.25,1) 28ms both;
     }
     &:active-view-transition-type(collapse)::view-transition-old(vela-list),
     &:active-view-transition-type(collapse)::view-transition-old(vela-add) {
-      animation:vela-rail-fade 145ms ease-out 105ms reverse both;
+      animation:vela-label-out 116ms var(--v-standard) both;
     }
     &:active-view-transition-type(collapse)::view-transition-new(vela-list),
     &:active-view-transition-type(collapse)::view-transition-new(vela-add) {
-      animation:vela-rail-fade 145ms ease-in 105ms both;
+      animation:vela-rail-fade 116ms var(--v-standard) both;
     }
-    &::view-transition-group(tabbrowser-tabbox) {
-      overflow:clip;
-      border-radius:56px;
+    /* Keep Gecko's live viewport and its actual rounded clip during reflow. */
+    & #tabbrowser-tabbox {view-transition-name:none !important}
+  }
+  @keyframes vela-first-shape {
+    0%,100% {scale:1}
+    15.56% {
+      scale:.94 1;
+      /* Gecko ignores var() in the timing function on this keyframe. */
+      animation-timing-function:linear(0,.077 4%,.255 8%,.466 12%,.669 16%,.837 20%,
+        .96 24%,1.04 28%,1.081 32%,1.095 36%,1.073 44%,1.034 52%,1.005 60%,
+        .991 72%,.997 88%,1);
     }
-    &[sizemode="maximized"]::view-transition-group(tabbrowser-tabbox) {border-radius:16px}
   }
   @keyframes vela-pin-out {from {opacity:1} to {opacity:0}}
+  @keyframes vela-label-out {from {opacity:1} to {opacity:0}}
   @keyframes vela-pin-in {from {scale:.92} to {scale:1}}
   @keyframes vela-rail-fade {from {opacity:0} to {opacity:1}}
   @keyframes vela-results {from {opacity:0;translate:0 5px} to {opacity:1;translate:0 0}}

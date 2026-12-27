@@ -53,15 +53,14 @@ window.addEventListener("load", () => {
   const title = element(info,"span","track");
   const artist = element(info,"span","artist");
   title.dir = artist.dir = "auto";
-  const skip = element(player,"div","skip");
-  const prev = button(skip,"prev","Предыдущий трек", item => item.controller.prevTrack());
-  const next = button(skip,"next","Следующий трек", item => item.controller.nextTrack());
+  const prev = button(element(player,"div","skip"),"prev","Предыдущий трек", item => item.controller.prevTrack());
   glyph(prev,"M5 5h2.5v14H5zM19 5v14L8 12z");
-  glyph(next,"M16.5 5H19v14h-2.5zM5 5l11 7-11 7z");
   const toggle = button(player,"toggle","Пауза", ({controller}) => {
     if (controller.isPlaying) controller.pause("user");
     else controller.play();
   });
+  const next = button(element(player,"div","skip"),"next","Следующий трек", item => item.controller.nextTrack());
+  glyph(next,"M16.5 5H19v14h-2.5zM5 5l11 7-11 7z");
   const bars = element(toggle,"span","bars");
   bars.setAttribute("aria-hidden","true");
   const bands = Array.from({length:5}, () => element(bars,"i","bar"));
@@ -98,6 +97,7 @@ window.addEventListener("load", () => {
       cancelAnimationFrame(meterFrame);
       meterFrame = 0;
       shown.fill(0);
+      if (player.inert) return; // Freeze the last bars during the exit.
       for (const band of bands) band.style.removeProperty("transform");
       player.removeAttribute("spectrum");
       return;
@@ -150,6 +150,29 @@ window.addEventListener("load", () => {
     art.setAttribute("triggeringprincipal", E10SUtils.serializePrincipal(principal));
     art.src = url;
   }
+  let exit;
+  function dismiss() {
+    if (!current) return;
+    current = null;
+    player.inert = true;
+    syncSpectrum();
+    const finish = () => {
+      if (exit !== finish) return;
+      exit = null;
+      player.hidden = true;
+      player.inert = false;
+      player.removeAttribute("spectrum");
+      artwork(null);
+      title.textContent = artist.textContent = "";
+    };
+    exit = finish;
+    // Keep the content until the capsule has folded away. A new session
+    // can reverse the CSS transitions from their current positions.
+    const closing = player.getAnimations().filter(a =>
+      a.transitionProperty === "width" || a.transitionProperty === "opacity");
+    if (!closing.length) finish();
+    else Promise.allSettled(closing.map(a => a.finished)).then(finish);
+  }
   function update() {
     frame = 0;
     let candidate = null;
@@ -159,14 +182,11 @@ window.addEventListener("load", () => {
       if (!candidate || (c.isPlaying !== candidate.controller.isPlaying
           ? c.isPlaying : item.order > candidate.order)) candidate = item;
     }
-    if (!candidate) {
-      if (!current && player.hidden) return;
-      current = null;
-      player.hidden = true;
-      syncSpectrum();
-      artwork(null);
-      title.textContent = artist.textContent = "";
-      return;
+    if (!candidate) return dismiss();
+    if (exit) {
+      exit = null;
+      player.inert = false;
+      player.removeAttribute("spectrum");
     }
     const {tab,controller:c} = candidate;
     let meta;

@@ -79,7 +79,7 @@
     background:#101015;
     box-shadow:inset 0 0 0 1px #d5bcff30;
     & .info {opacity:1}
-    & .skip {max-width:var(--skip-width,0px);visibility:visible;opacity:1}
+    & .skip {max-width:25px;visibility:visible;opacity:1}
     & .cover {border-radius:8px}
   }
 }
@@ -97,20 +97,45 @@
 }
 @media (prefers-reduced-motion:no-preference) {
   #vela-player {
+    min-width:0;
     transform-origin:right center;
-    animation:vela-player-in 350ms var(--v-spring);
-    --expand:280ms var(--v-standard);
-    transition:width var(--expand),background-color var(--v-state),box-shadow var(--v-state);
+    --expand:400ms var(--v-emphasized);
+    transition:width var(--expand),padding-inline var(--expand),margin-inline-start var(--expand),
+      opacity 230ms var(--v-standard),scale 420ms var(--v-spring),
+      background-color var(--v-state),box-shadow var(--v-state);
+    /* A hidden player reserves no toolbar space. Animate that footprint too,
+       keeping the menu fixed while the address field makes room. */
+    @starting-style {
+      width:0;
+      padding-inline:0;
+      margin-inline-start:-6px;
+      scale:.58;
+      opacity:0;
+    }
     & button {transition:background-color var(--v-state)}
     & .info {translate:0 4px;transition:opacity 90ms var(--v-out),translate 140ms var(--v-out)}
     & .skip {transition:max-width var(--expand),opacity 100ms,visibility 0s 200ms}
-    & .cover {transition:border-radius var(--expand)}
+    & .cover {transition:border-radius var(--expand),opacity 190ms var(--v-standard) 135ms,scale 270ms var(--v-in) 135ms}
+    & .toggle {transition:background-color var(--v-state),opacity 180ms var(--v-standard) 75ms}
+    @starting-style {
+      & .cover {opacity:0;scale:.68}
+      & .toggle {opacity:0}
+    }
     & .toggle > * {transition:opacity 140ms var(--v-standard),scale 260ms var(--v-in)}
     &:is(:hover,:has(:focus-visible)) {
-      --expand:400ms var(--v-emphasized);
       & .info {translate:0;transition:opacity 155ms 95ms,translate 280ms var(--v-in) 85ms}
       & .skip {transition:max-width var(--expand),opacity 175ms 120ms}
     }
+    &[inert] {
+      --expand:260ms cubic-bezier(.4,0,.2,1);
+      width:0 !important;
+      padding-inline:0;
+      margin-inline-start:-6px;
+      opacity:0;
+      scale:.64;
+      transition:width var(--expand),padding-inline var(--expand),margin-inline-start var(--expand),
+        opacity 180ms var(--v-out),scale var(--expand);
+      & .cover, & .toggle {opacity:0;transition:opacity 110ms var(--v-standard)}
+    }
   }
 }
-@keyframes vela-player-in {from {opacity:0;scale:.84} to {opacity:1;scale:1}}

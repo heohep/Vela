@@ -50,11 +50,6 @@ def generate(core):
             files[k]=''.join(line if 'trademark' in line else line.replace('Mozilla Firefox','Vela').replace('Firefox','Vela').replace('= Mozilla','= Vela') for line in read(k).splitlines(True)).encode()
         key=CONTENT+'browser.xhtml'
         window=replace_once(read(key),'windowsmica="true"','windowsmica="false"')
-        # History, bookmarks and passwords already have native app menu entries.
-        more='<toolbarbutton id="appMenu-more-button2"'
-        window=replace_once(window,more,
-            '<toolbarbutton id="vela-sidebar-settings" class="subviewbutton" '
-            'data-l10n-id="sidebar-menu-customize-label"/>\n      '+more)
         window=replace_once(window,'</head>',
             '<link rel="stylesheet" href="chrome://browser/content/vela/thumb.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/frame.css" />\n'
@@ -87,8 +82,10 @@ def generate(core):
         sidebar=replace_once(read(key),'this._state.initializeState();',
             'this._state.initializeState();\n    if (this.sidebarVerticalTabsEnabled) this._state.launcherExpanded = false;')
         # Tag both captures, before Firefox changes the pinned tabs' grid.
-        files[key]=replace_once(sidebar,'await this._maybeAnimate(update);',
-            'await this._maybeAnimate(update, expandOnToggle && this.sidebarVerticalTabsEnabled ? ["vela-rail"] : []);').encode()
+        sidebar=replace_once(sidebar,'await this._maybeAnimate(update);',
+            'await this._maybeAnimate(update, expandOnToggle && this.sidebarVerticalTabsEnabled ? ["vela-rail"] : []);')
+        files[key]=replace_once(sidebar,'this._activeViewTransition = transition;',
+            'this._activeViewTransition = transition;\n    if (types.includes("vela-rail")) window.VelaResizePage?.(transition);').encode()
         key='modules/AboutNewTabRedirector.sys.mjs'
         doc=read(key)
         start=doc.index('  get defaultURL() {')

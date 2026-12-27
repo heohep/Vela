@@ -6,11 +6,11 @@ using System.Windows.Forms;
 sealed class EdgePlacement {
     int left,top,right,bottom,radius;
     long since;
-    public bool Ready(int x,int y,int x2,int y2,int r,long now) {
+    public bool Ready(int x,int y,int x2,int y2,int r,long now,bool settled=false) {
         if(left!=x||top!=y||right!=x2||bottom!=y2||radius!=r) {
             left=x;top=y;right=x2;bottom=y2;radius=r;since=now;
-            return false;
         }
+        if(settled)since=now-110;
         return now-since>=110;
     }
 }
@@ -95,11 +95,74 @@ sealed class Edges : IDisposable {
         }
         public void Dispose(){if(Handle!=IntPtr.Zero)DestroyHandle();}
     }
+    // The rounded client mask cuts off the Windows sizing border. Only the
+    // outer few pixels accept input here. Let the owner run its native sizing
+    // loop, including capture, minimum size and Escape to cancel.
+    sealed class ResizeBorder : NativeWindow, IDisposable {
+        [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr dest,IntPtr outer,IntPtr inner,int mode);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+        [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool repaint);
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h,uint key,byte alpha,uint flags);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int command);
+        [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h,int msg,IntPtr w,IntPtr l);
+        [DllImport("user32.dll")] static extern int GetMessagePos();
+        readonly IntPtr owner;
+        readonly int left,top,width,height,corner;
+        public ResizeBorder(IntPtr parent,int x,int y,int w,int h,int r,int dpi) {
+            owner=parent;left=x;top=y;width=w;height=h;
+            int grip=Math.Min(r/2,Math.Max(1,(7*dpi+48)/96));
+            corner=Math.Max(grip*2,3*r/4);
+            IntPtr outer=Solid(0,0,w,h,r);
+            IntPtr inner=Solid(grip,grip,w-grip,h-grip,r-grip);
+            try {
+                if(outer==IntPtr.Zero || inner==IntPtr.Zero || CombineRgn(outer,outer,inner,4)==0)return;
+                CreateHandle(new CreateParams {
+                    Parent=parent,Caption="",Style=unchecked((int)0x80000000),
+                    ExStyle=0x08080080, // no activate, layered, tool window
+                    X=x,Y=y,Width=w,Height=h
+                });
+                if(SetWindowRgn(Handle,outer,false)==0){Dispose();return;}
+                outer=IntPtr.Zero; // Windows owns the region.
+                // Alpha zero would make even the thin region click-through.
+                if(!SetLayeredWindowAttributes(Handle,0,1,2)){Dispose();return;}
+                ShowWindow(Handle,4); // SW_SHOWNOACTIVATE
+            } finally {
+                if(outer!=IntPtr.Zero)DeleteObject(outer);
+                if(inner!=IntPtr.Zero)DeleteObject(inner);
+            }
+        }
+        int HitTest(int pos) {
+            int x=(short)pos-left,y=(pos>>16)-top;
+            bool west=x<corner,east=x>=width-corner;
+            if(y<corner)return west?13:east?14:12; // HTTOPLEFT, HTTOPRIGHT, HTTOP
+            if(y>=height-corner)return west?16:east?17:15;
+            return west?10:11;
+        }
+        protected override void WndProc(ref Message msg) {
+            if(msg.Msg==0x20) { // WM_SETCURSOR
+                int hit=HitTest(GetMessagePos());
+                Cursor.Current=hit==10||hit==11?Cursors.SizeWE:hit==12||hit==15?Cursors.SizeNS:
+                    hit==13||hit==17?Cursors.SizeNWSE:Cursors.SizeNESW;
+                msg.Result=new IntPtr(1);
+                return;
+            }
+            if(msg.Msg==0x201) { // WM_LBUTTONDOWN -> WM_NCLBUTTONDOWN
+                int local=msg.LParam.ToInt32();
+                int pos=((left+(short)local)&65535)|((top+(local>>16))<<16);
+                PostMessageW(owner,0xA1,new IntPtr(HitTest(pos)),new IntPtr(pos));
+                return;
+            }
+            base.WndProc(ref msg);
+        }
+        public void Dispose(){if(Handle!=IntPtr.Zero)DestroyHandle();}
+    }
+    ResizeBorder border;
     readonly Arc[] surfaces=new Arc[4];
     int radius;
-    public void Sync(IntPtr h,int x,int y,int right,int bottom,int r) {
+    public void Sync(IntPtr h,int x,int y,int right,int bottom,int r,int dpi) {
         if(radius!=r)Dispose();
         radius=r;
+        if(border==null||border.Handle==IntPtr.Zero)border=new ResizeBorder(h,x,y,right-x,bottom-y,r,dpi);
         for(int i=0;i<4;i++){
             int left=(i&1)==0?x:right-r,top=(i&2)==0?y:bottom-r;
             var arc=surfaces[i];
@@ -108,6 +171,7 @@ sealed class Edges : IDisposable {
         }
     }
     public void Dispose(){
+        if(border!=null){border.Dispose();border=null;}
         for(int i=0;i<4;i++)if(surfaces[i]!=null){surfaces[i].Dispose();surfaces[i]=null;}
     }
 }
