@@ -16,7 +16,7 @@ from PIL import Image
 import resvg_py
 
 SOURCE = Path(__file__).resolve().parent
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 UPGRADE = uuid.UUID("820fbc46-ccd2-491d-950c-ea3c6c54ea85")
 PRODUCT = str(uuid.uuid5(UPGRADE, VERSION)).upper()
 WIX = "http://schemas.microsoft.com/wix/2006/wi"

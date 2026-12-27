@@ -17,25 +17,27 @@
     --sidebar-panel-content-motion-easing-fade:var(--v-standard) !important;
     --sidebar-motion-easing:var(--v-emphasized) !important;
   }
-  /* Reversible hover transitions. Entry has a short stagger, exit does not. */
-  #nav-bar :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
-      #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
-    transition:opacity 140ms var(--v-standard), translate 180ms var(--v-standard) !important;
-  }
+  /* Fade the controls in place. Fractional translations and hover scales
+     can round to a different device pixel on the last composited frame. */
   :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen]) {
-    & #nav-bar:not(:hover):not(:has([open="true"],[aria-expanded="true"],:focus-visible:not(.urlbar-input))) {
-      & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,#PanelUI-button,
-          #unified-extensions-button:not([attention]),.titlebar-buttonbox-container):not(:focus-within) {
-        translate:0 -4px;
-      }
+    & #nav-bar :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
+         #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
+      transition:opacity 150ms var(--v-standard) !important;
     }
     & #nav-bar:hover :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
          #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
-      transition:opacity 170ms var(--v-in) var(--v-lag,0ms),translate 270ms var(--v-in) var(--v-lag,0ms) !important;
+      transition:opacity 220ms var(--v-in) var(--v-lag,0ms) !important;
+    }
+    & #urlbar-container {
+      transition:margin-inline-start 310ms cubic-bezier(.22,0,.12,1) !important;
+    }
+    &:has(#sidebar-container[sidebar-launcher-expanded]:not([hidden],[sidebar-positionend])) #urlbar-container {
+      transition-duration:340ms !important;
     }
   }
   #forward-button,#PanelUI-button {--v-lag:16ms}
-  #back-button,.titlebar-buttonbox-container {--v-lag:30ms}
+  .titlebar-buttonbox-container {--v-lag:24ms}
+  #back-button {--v-lag:30ms}
   #sidebar-button {--v-lag:44ms}
   :root[popup-window][customtitlebar]:not([privatebrowsingmode],[inFullscreen],[inDOMFullscreen],[web-extension-popup-window],[chromeless-window]) {
     & #nav-bar {transition:padding-block 260ms var(--v-emphasized),opacity 150ms var(--v-standard) !important}
@@ -77,10 +79,7 @@
     }
   }
   #nav-bar #urlbar .searchmode-switcher {
-    transition:opacity 190ms var(--v-standard),scale 260ms var(--v-spring),background-color var(--v-state) !important;
-  }
-  #nav-bar:not(:hover) #urlbar[pageproxystate="invalid"]:not([usertyping],[open],[popover-open],[searchmode],[vela-edit]):has(.urlbar-input:placeholder-shown) .searchmode-switcher:not([open]) {
-    scale:.75;
+    transition:opacity 190ms var(--v-standard),background-color var(--v-state) !important;
   }
   #urlbar .urlbarView-results {animation:vela-results 230ms var(--v-in)}
   .urlbarView-row,.urlbarView-row-inner,.urlbarView-row-button {
@@ -100,8 +99,11 @@
     transition:scale 250ms var(--v-spring),rotate 240ms var(--v-standard),
       border-radius var(--v-shape),background-color var(--v-state),color var(--v-state),fill var(--v-state) !important;
   }
-  :is(#nav-bar,#PersonalToolbar,#vertical-tabs,findbar) toolbarbutton:not([disabled]):hover > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack) {
+  :is(#PersonalToolbar,#vertical-tabs,findbar) toolbarbutton:not([disabled]):hover > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack) {
     scale:1.06;
+    border-radius:11px !important;
+  }
+  #nav-bar toolbarbutton:not([disabled]):hover > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack) {
     border-radius:11px !important;
   }
   :is(#nav-bar,#PersonalToolbar,#vertical-tabs,findbar) toolbarbutton:not([disabled]):active > :is(.toolbarbutton-icon,.toolbarbutton-badge-stack),
@@ -115,14 +117,7 @@
     &:hover {opacity:1 !important;border-radius:12px !important}
     &:hover .toolbarbutton-icon {rotate:90deg}
   }
-  #nav-bar #reload-button:not([disabled]):hover .toolbarbutton-icon {rotate:36deg}
-  #back-button:not([disabled]):hover .toolbarbutton-icon {translate:-1.5px 0}
-  #forward-button:not([disabled]):hover .toolbarbutton-icon {translate:1.5px 0}
-  #nav-bar :is(#back-button,#forward-button) .toolbarbutton-icon {
-    transition:translate 220ms var(--v-spring),scale 200ms var(--v-standard),background-color var(--v-state) !important;
-  }
   #nav-bar #PanelUI-menu-button[open] .toolbarbutton-icon {rotate:90deg}
-  #nav-bar #sidebar-button[checked] .toolbarbutton-icon {scale:1.05}
   #nav-bar .toolbarbutton-badge {animation:vela-pop 260ms var(--v-spring)}
 
   #vertical-tabs .tab-background {
@@ -163,19 +158,68 @@
   findbar:not([hidden]) .findbar-container {animation:vela-up 230ms var(--v-in)}
   #sidebar-main,#sidebar-box {--animation-easing-function:var(--v-standard)}
   #sidebar-launcher-splitter,#sidebar-splitter {transition:background-color var(--v-state)}
-  /* The pinned grid becomes a column. Move each pin to its new cell,
-     but keep the scrolling list a single layer regardless of tab count. */
+  /* The first pin stays at the top. Pair its surface and icon separately so
+     only the surface changes width. Other pins fade through in place. */
   :root:active-view-transition-type(vela-rail) {
     --sidebar-motion-duration-enter:340ms !important;
     --sidebar-motion-duration-exit:310ms !important;
     --sidebar-motion-easing:cubic-bezier(.22,0,.12,1) !important;
-    & #vertical-tabs .tabbrowser-tab[pinned] {
+    & #pinned-tabs-container .tabbrowser-tab:nth-child(1 of .tabbrowser-tab:not([hidden],[closing])) {
+      & .tab-background {view-transition-name:vela-first-surface}
+      & .tab-icon-stack {view-transition-name:vela-first-icon}
+    }
+    &::view-transition-group(vela-first-surface) {
+      z-index:3;
+      border-radius:999px;
+      overflow:clip;
+    }
+    &::view-transition-group(vela-first-icon) {z-index:4}
+    /* Reveal the wide snapshot through the moving round clip. The icon
+       remains at its native size, including its audio badge. */
+    &::view-transition-new(vela-first-icon) {animation:none}
+    &::view-transition-old(vela-first-surface), &::view-transition-new(vela-first-surface) {
+      animation:none;
+      object-fit:none;
+      object-position:center;
+      inline-size:100%;
+      block-size:100%;
+    }
+    &:active-view-transition-type(expand)::view-transition-old(vela-first-surface),
+    &:active-view-transition-type(collapse)::view-transition-new(vela-first-surface),
+    &::view-transition-old(vela-first-icon) {display:none}
+    & #sidebar-container:not([sidebar-launcher-expanded]) #pinned-tabs-container .tabbrowser-tab:not([hidden],[closing]) ~ .tabbrowser-tab,
+    & #sidebar-container[sidebar-launcher-expanded] #pinned-tabs-container .tabbrowser-tab:not([hidden],[closing]) ~ .tabbrowser-tab > .tab-stack {
       view-transition-name:match-element;
       view-transition-class:vela-pin;
     }
+    /* Material Fade Through. The 35% handoff is in eased progress, at
+       ~16.1% of the actual duration. Use individual compositor animations
+       for the two opacity ranges and the full emphasized scale curve. */
+    --vela-pin-duration:450ms;
+    --vela-pin-ease:linear(0,.013 4%,.056 8%,.093 10%,.146 12%,.222 14%,.273 15%,.34 16%,
+      .4 16.67%,.519 18%,.635 20%,.706 22%,.772 25%,.817 28%,.86 32%,.917 41%,.956 52%,.987 70%,1);
+    &:has(#pinned-tabs-container:not(:empty)) {
+      --sidebar-motion-duration-enter:var(--vela-pin-duration) !important;
+      --sidebar-motion-duration-exit:var(--vela-pin-duration) !important;
+      --sidebar-motion-easing:var(--vela-pin-ease) !important;
+    }
     & #vertical-tabs #tabbrowser-arrowscrollbox {view-transition-name:vela-list}
     & #vertical-tabs #vertical-tabs-newtab-button {view-transition-name:vela-add}
-    &::view-transition-group(*.vela-pin) {z-index:3}
+    &::view-transition-group(*.vela-pin) {
+      animation:none;
+      z-index:3;
+    }
+    &::view-transition-old(*.vela-pin) {
+      animation:vela-pin-out var(--vela-pin-duration)
+        linear(0,.037 4%,.161 8%,.267 10%,.417 12%,.635 14%,.78 15%,1 16.12% 100%) both;
+    }
+    &::view-transition-new(*.vela-pin) {
+      transform-origin:center;
+      animation:vela-rail-fade var(--vela-pin-duration)
+        linear(0 0% 16.12%,.077 16.67%,.26 18%,.439 20%,.548 22%,.649 25%,.719 28%,
+          .784 32%,.872 41%,.933 52%,.98 70%,1) both,
+        vela-pin-in var(--vela-pin-duration) var(--vela-pin-ease) both;
+    }
     &::view-transition-group(vela-list),
     &::view-transition-group(vela-add) {
       z-index:2;
@@ -214,6 +258,8 @@
     }
     &[sizemode="maximized"]::view-transition-group(tabbrowser-tabbox) {border-radius:16px}
   }
+  @keyframes vela-pin-out {from {opacity:1} to {opacity:0}}
+  @keyframes vela-pin-in {from {scale:.92} to {scale:1}}
   @keyframes vela-rail-fade {from {opacity:0} to {opacity:1}}
   @keyframes vela-results {from {opacity:0;translate:0 5px} to {opacity:1;translate:0 0}}
   @keyframes vela-up {from {opacity:0;translate:0 5px} to {opacity:1;translate:0 0}}

@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 [assembly:AssemblyTitle("Vela")]
 [assembly:AssemblyProduct("Vela Browser")]
-[assembly:AssemblyVersion("0.1.1.0")]
+[assembly:AssemblyVersion("0.1.2.0")]
 static class Vela {
     [STAThread]
     static void Main(string[] args) {

@@ -34,9 +34,10 @@ def generate(core):
     for symbol in (SRC/'symbols').iterdir():
         if symbol.suffix in ('.svg','.txt'):
             files[CONTENT+'vela/symbols/'+symbol.name]=symbol.read_bytes()
-    for asset in ('frame.css','motion.css','motion.js','shell.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
+    for asset in ('frame.css','motion.css','motion.js','player.css','player.js','shell.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
         files[CONTENT+'vela/'+asset]=(SRC/asset).read_bytes()
-    for actor in ('VelaScrollChild.sys.mjs','VelaScrollParent.sys.mjs'):
+    for actor in ('VelaScrollChild.sys.mjs','VelaScrollParent.sys.mjs',
+                  'VelaSpectrumChild.sys.mjs','VelaSpectrumParent.sys.mjs'):
         files['actors/'+actor]=(SRC/actor).read_bytes()
     for n in (16,32,48,64,128): files[BRANDING+f'icon{n}.png']=png(n)
     files[BRANDING+'about-logo.svg']=svg.encode()
@@ -57,9 +58,11 @@ def generate(core):
         window=replace_once(window,'</head>',
             '<link rel="stylesheet" href="chrome://browser/content/vela/thumb.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/frame.css" />\n'
+            '<link rel="stylesheet" href="chrome://browser/content/vela/player.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/motion.css" />\n</head>')
         files[key]=replace_once(window,'</html:body>',
             '<html:script src="chrome://browser/content/vela/shell.js"></html:script>\n'
+            '<html:script src="chrome://browser/content/vela/player.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/scroll.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/verification.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/motion.js"></html:script>\n</html:body>').encode()

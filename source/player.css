@@ -1,0 +1,116 @@
+/* The right edge stays anchored next to the menu throughout expansion. */
+#vela-player {
+  display:flex;
+  align-self:center;
+  align-items:center;
+  flex:none;
+  box-sizing:border-box;
+  width:62px;
+  height:30px;
+  margin-inline:3px 6px;
+  padding:0 2px 0 4px;
+  overflow:clip;
+  border-radius:30px;
+  background:#08080b;
+  color:#f2ecff;
+  box-shadow:inset 0 0 0 1px #ffffff12;
+  -moz-window-dragging:no-drag;
+  direction:ltr;
+  &[hidden], & [hidden] {display:none !important}
+  & button {
+    appearance:none;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    height:26px;
+    min-width:0;
+    border:0;
+    border-radius:20px;
+    padding:0;
+    margin:0;
+    background:transparent;
+    color:inherit;
+    cursor:pointer;
+    font:inherit;
+    &:hover {background:#ffffff15}
+    &:active {background:#ffffff24}
+    &:focus-visible {outline:1px solid #d2bcfc;outline-offset:-1px}
+  }
+  & svg {width:16px;height:16px;fill:currentColor;flex:none}
+  & .source {flex:1;justify-content:flex-start;overflow:hidden}
+  & .source:hover {background:#ffffff0a}
+  & .cover {
+    position:relative;
+    display:grid;
+    place-items:center;
+    flex:none;
+    width:22px;
+    height:22px;
+    border-radius:50%;
+    background:linear-gradient(140deg,#514364,#2b2636);
+    color:#ddc8ff;
+    overflow:hidden;
+  }
+  & .art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#201d25}
+  & .info {
+    display:flex;
+    flex-direction:column;
+    min-width:0;
+    margin-inline:7px;
+    flex:1;
+    text-align:start;
+    opacity:0;
+    font:500 11.5px/13px "Segoe UI",sans-serif;
+  }
+  & .info > span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  & .track {font-weight:600}
+  & .artist {color:#b9b1c6;font-size:10px;line-height:11px}
+  & .skip {display:flex;flex:none;max-width:0;overflow:hidden;opacity:0;visibility:hidden}
+  & .skip button {width:25px;flex:none}
+  & .toggle {display:grid;place-items:center;width:30px;flex:none;color:#d4bdff}
+  & .toggle > * {grid-area:1/1;opacity:0;scale:.68}
+  & .bars {display:flex;gap:2px;align-items:center;height:18px}
+  & .bar {width:2px;height:17px;transform:scaleY(.11765);border-radius:4px;background:currentColor}
+  &[playing][spectrum]:not(:hover,:has(:focus-visible)) .bars,
+  &:not([playing]) .toggle svg:first-of-type,
+  &[playing]:is(:hover,:has(:focus-visible),:not([spectrum])) .toggle svg:last-of-type {opacity:1;scale:1}
+  &:is(:hover,:has(:focus-visible)) {
+    width:calc(72px + var(--skip-width,0px) + clamp(44px,var(--label-width,86px),124px));
+    background:#101015;
+    box-shadow:inset 0 0 0 1px #d5bcff30;
+    & .info {opacity:1}
+    & .skip {max-width:var(--skip-width,0px);visibility:visible;opacity:1}
+    & .cover {border-radius:8px}
+  }
+}
+:root:is([popup-window],[customizing],[inDOMFullscreen],[chromehidden]) #vela-player {display:none}
+@media (max-width:900px) {
+  #vela-player:is(:hover,:has(:focus-visible)) {width:calc(72px + clamp(44px,var(--label-width,86px),98px))}
+  #vela-player .skip {display:none}
+}
+@media (max-width:720px) {
+  #vela-player:is(:hover,:has(:focus-visible)) {width:62px}
+  #vela-player .info {display:none}
+}
+@media (max-width:600px) {
+  #vela-player {display:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  #vela-player {
+    transform-origin:right center;
+    animation:vela-player-in 350ms var(--v-spring);
+    --expand:280ms var(--v-standard);
+    transition:width var(--expand),background-color var(--v-state),box-shadow var(--v-state);
+    & button {transition:background-color var(--v-state)}
+    & .info {translate:0 4px;transition:opacity 90ms var(--v-out),translate 140ms var(--v-out)}
+    & .skip {transition:max-width var(--expand),opacity 100ms,visibility 0s 200ms}
+    & .cover {transition:border-radius var(--expand)}
+    & .toggle > * {transition:opacity 140ms var(--v-standard),scale 260ms var(--v-in)}
+    &:is(:hover,:has(:focus-visible)) {
+      --expand:400ms var(--v-emphasized);
+      & .info {translate:0;transition:opacity 155ms 95ms,translate 280ms var(--v-in) 85ms}
+      & .skip {transition:max-width var(--expand),opacity 175ms 120ms}
+    }
+  }
+}
+@keyframes vela-player-in {from {opacity:0;scale:.84} to {opacity:1;scale:1}}

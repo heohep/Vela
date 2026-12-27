@@ -46,6 +46,7 @@
       height:28px !important;
       min-height:0 !important;
       padding:0 !important;
+      align-items:center !important;
       justify-content:center !important;
       color:#bdb9c4 !important;
       font-size:9px !important;
@@ -92,6 +93,10 @@
   /* Only the empty input is reduced to a line. No site or permission UI is
      removed on loaded pages. Keep the 30px hit area even in the resting state. */
   :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen]) {
+    /* Add up to 24px at the start without displacing the window controls. */
+    &:has(#sidebar-container[sidebar-launcher-expanded]:not([hidden],[sidebar-positionend])) #urlbar-container {
+      margin-inline-start:clamp(8px,calc(10vw - 64px),32px) !important;
+    }
     & #nav-bar:not(:hover):not(:has([open="true"],[aria-expanded="true"],:focus-visible:not(.urlbar-input))) {
       & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
            #PanelUI-button,#unified-extensions-button:not([attention]),#alltabs-button,
@@ -240,8 +245,8 @@
     & .titlebar-close {--vela-glyph:url("symbols/close.svg")}
     & .titlebar-button::before {
       content:"" !important;
-      width:17px;
-      height:17px;
+      width:18px;
+      height:18px;
       background-color:currentColor;
       mask:var(--vela-glyph) center / contain no-repeat;
     }
