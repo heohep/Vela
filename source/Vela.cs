@@ -9,8 +9,24 @@ using System.Text;
 using System.Threading;
 [assembly:AssemblyTitle("Vela")]
 [assembly:AssemblyProduct("Vela Browser")]
-[assembly:AssemblyVersion("0.1.5.0")]
+[assembly:AssemblyVersion("0.1.6.0")]
 static class Vela {
+    // Each frame controller observes only its own engine path. Two installs
+    // must not prevent one another from acquiring the controller.
+    static string FrameLock(string exe) {
+        using(var sha=System.Security.Cryptography.SHA256.Create()) {
+            byte[] path=Encoding.UTF8.GetBytes(Path.GetFullPath(exe).ToUpperInvariant());
+            return @"Local\Vela.WindowFrame."+BitConverter.ToString(sha.ComputeHash(path));
+        }
+    }
+
+    static bool AcquireFrame(Mutex guard,bool recovery) {
+        try {
+            // Gecko's bootstrap process may exit before the window appears.
+            // Only a window missing its frame requests the longer handoff.
+            return guard.WaitOne(recovery?4000:0);
+        } catch(AbandonedMutexException) {return true;}
+    }
     static void CleanupUpdater(string root) {
         string folder=Environment.GetEnvironmentVariable("VELA_CLEANUP");
         Environment.SetEnvironmentVariable("VELA_CLEANUP",null);
@@ -56,11 +72,12 @@ static class Vela {
                     options+=" -url \""+page.AbsoluteUri.Replace("\"","%22")+"\"";
             }
             bool frameOnly=args.Length==1 && args[0]=="--frame-only";
-            using (Process child = frameOnly?null:Process.Start(new ProcessStartInfo(exe,options){WorkingDirectory=engine,UseShellExecute=false})) {
+            var start=new ProcessStartInfo(exe,options){WorkingDirectory=engine,UseShellExecute=false};
+            start.EnvironmentVariables["VELA_LAUNCHER"]=exe;
+            using (Process child = frameOnly?null:Process.Start(start)) {
                 if(child!=null && refresh)File.WriteAllText(stamp,revision);
-                bool first;
-                using(var guard=new Mutex(true,@"Local\Vela.WindowFrame.79D0C6E2",out first)) {
-                    if(!first)return;
+                using(var guard=new Mutex(false,FrameLock(exe))) {
+                    if(!AcquireFrame(guard,frameOnly))return;
                     try { new WindowFrame(exe).Run(); }
                     finally { guard.ReleaseMutex(); }
                 }
@@ -87,6 +104,7 @@ sealed class WindowFrame {
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int width,int height,uint flags);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int processId);
     [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr hwnd,int index);
@@ -113,6 +131,7 @@ sealed class WindowFrame {
         SetFrameValue(h,34,-2);  // DWMWA_COLOR_NONE
         SetFrameValue(h,33,1);   // DWMWCP_DONOTROUND
         SetFrameValue(h,2,1);    // DWMNCRP_DISABLED
+        SetFrameValue(h,3,1);    // Vela owns the transition, not DWM.
     }
     static bool HasCurve(IntPtr h,int w,int height,int radius) {
         IntPtr mask=CreateRectRgn(0,0,1,1);
@@ -130,6 +149,8 @@ sealed class WindowFrame {
     // Keep ownership across hide/show and fullscreen, but never inherit it
     // when the OS recycles an HWND for a different dialog.
     const string CustomFrame="Vela.CustomFrame";
+    const string FrameOwner="Vela.FrameOwner";
+    readonly IntPtr controller;
     readonly Dictionary<IntPtr,Edges> edges=new Dictionary<IntPtr,Edges>();
     // The mask moves with Gecko. Translate the four fractional edges by
     // the same delta without rebuilding the region during a native move.
@@ -139,9 +160,14 @@ sealed class WindowFrame {
     // frames. Only change the clip, never resize the browser's viewport.
     const uint FrameEvent=0x01A7;
     const int FrameClosing=401;
+    // 1001..11000 carries the remaining fraction of a normal-to-screen
+    // transition. The final zero releases the temporary window region.
+    const int ExpandBase=1000;
+    readonly Dictionary<IntPtr,Rect> normalBounds=new Dictionary<IntPtr,Rect>();
     readonly HashSet<IntPtr> closing=new HashSet<IntPtr>();
     sealed class Reveal {
         public int inset;
+        public int remaining;
         public long expires;
     }
     readonly Dictionary<IntPtr,Reveal> reveals=new Dictionary<IntPtr,Reveal>();
@@ -183,9 +209,88 @@ sealed class WindowFrame {
           catch(InvalidOperationException) {return false;}
           catch(System.ComponentModel.Win32Exception) {return false;}
     }
-    public WindowFrame(string enginePath){engine=enginePath;}
+    public WindowFrame(string enginePath){
+        engine=enginePath;
+        using(var self=Process.GetCurrentProcess())controller=new IntPtr(self.Id);
+    }
     bool VisitWindow(IntPtr h,IntPtr data) {return UpdateFrame(h);}
-    bool UpdateFrame(IntPtr h) {
+    // Gecko reserves its own resize margins even after the system frame is
+    // removed. Align the actual client area with the correct monitor rectangle.
+    void FitScreen(IntPtr h,Rect outer,bool fullscreen) {
+        if(outer.left==-32000 && outer.top==-32000)return;
+        Rect client;
+        Point origin=new Point();
+        if(!GetClientRect(h,out client) || !ClientToScreen(h,ref origin))return;
+        int w=outer.right-outer.left,height=outer.bottom-outer.top;
+        int dx=origin.x-outer.left,dy=origin.y-outer.top;
+        if(dx<0 || dy<0 || client.right<=0 || client.bottom<=0 ||
+           w-client.right<dx || height-client.bottom<dy ||
+           w-client.right>128 || height-client.bottom>128)return;
+        var monitor=Screen.FromHandle(h);
+        var area=fullscreen?monitor.Bounds:monitor.WorkingArea;
+        // The zoom flag can precede the move. A smaller outer rectangle
+        // still has the restored window's margins, not the zoomed ones.
+        if(!fullscreen && (w<area.Width || height<area.Height))return;
+        if(origin.x==area.Left && origin.y==area.Top &&
+           client.right==area.Width && client.bottom==area.Height)return;
+        // F11 keeps WS_MAXIMIZE set. A location notification can precede
+        // the new ScreenMode, while the client already fits the other mode.
+        // Never send that client back to its previous size.
+        var other=fullscreen?monitor.WorkingArea:monitor.Bounds;
+        if(origin.x==other.Left && origin.y==other.Top &&
+           client.right==other.Width && client.bottom==other.Height &&
+           (fullscreen ? dx>0 || dy>0 : dx==0 && dy==0))return;
+        int x=area.Left-dx,y=area.Top-dy;
+        int width=area.Width+w-client.right, size=area.Height+height-client.bottom;
+        // A restore can start between the bounds query and this async request.
+        // Never enqueue a screen-sized resize against a normal window.
+        Rect now;
+        if(!IsZoomed(h) || IsIconic(h) || !GetWindowRect(h,out now) ||
+           now.left!=outer.left || now.top!=outer.top || now.right!=outer.right || now.bottom!=outer.bottom ||
+           GetPropW(h,"Vela.ScreenMode").ToInt64()!=(fullscreen?4:1))return;
+        const uint noZOrder=4,noActivate=16,noOwnerZOrder=512,asyncPos=0x4000;
+        SetWindowPos(h,IntPtr.Zero,x,y,width,size,noZOrder|noActivate|noOwnerZOrder|asyncPos);
+    }
+    // Resize the native window once. Reveal the live viewport from its
+    // previous screen coordinates, without forcing a page reflow per frame.
+    bool ExpandFrame(IntPtr h,Rect outer) {
+        Reveal reveal;
+        Rect from,client;
+        Point origin=new Point();
+        if(!reveals.TryGetValue(h,out reveal) || reveal.remaining==0 ||
+           clock.ElapsedMilliseconds>=reveal.expires || !normalBounds.TryGetValue(h,out from) ||
+           !GetClientRect(h,out client) || !ClientToScreen(h,ref origin))return false;
+        int w=client.right,height=client.bottom;
+        if(w<100 || height<100 || origin.x==-32000 || origin.y==-32000)return true;
+        // The browser thread has already anchored the old region. Do not
+        // rewrite it while Windows and Gecko are still negotiating the size.
+        if(reveal.remaining==10000 && GetPropW(h,"Vela.Anchor")!=IntPtr.Zero)return true;
+        Rect now;
+        if(!GetWindowRect(h,out now) || now.left!=outer.left || now.top!=outer.top ||
+           now.right!=outer.right || now.bottom!=outer.bottom)return true;
+        double t=reveal.remaining/10000.0;
+        int x=origin.x-outer.left,y=origin.y-outer.top;
+        int left=x+(int)Math.Round(t*Math.Max(0,from.left-origin.x));
+        int top=y+(int)Math.Round(t*Math.Max(0,from.top-origin.y));
+        int right=x+w-(int)Math.Round(t*Math.Max(0,origin.x+w-from.right));
+        int bottom=y+height-(int)Math.Round(t*Math.Max(0,origin.y+height-from.bottom));
+        if(right-left<64 || bottom-top<64)return false;
+        int dpi=96;
+        try {dpi=Math.Max(1,(int)GetDpiForWindow(h));}catch(EntryPointNotFoundException){}
+        int radius=(int)Math.Round(t*Math.Min(68*dpi/96,Math.Min((from.right-from.left)/9,(from.bottom-from.top)/6)));
+        radius=Math.Min(radius,Math.Min(right-left,bottom-top)/2-1);
+        string key="expand:"+left+","+top+","+right+","+bottom+","+radius;
+        string previous;
+        if(sizes.TryGetValue(h,out previous) && previous==key)return true;
+        IntPtr shape=radius>0 ? Edges.Solid(left,top,right,bottom,radius) : CreateRectRgn(left,top,right,bottom);
+        if(shape==IntPtr.Zero)return false;
+        if(SetWindowRgn(h,shape,false)==0){DeleteObject(shape);return false;}
+        sizes[h]=key;
+        if(radius>1)AlignEdges(h,outer.left+left,outer.top+top,outer.left+right,outer.top+bottom,radius,dpi,true);
+        else ClearEdges(h);
+        return true;
+    }
+    bool UpdateFrame(IntPtr h,bool motionTick=false) {
         int pid; GetWindowThreadProcessId(h,out pid);
         if(GetClassName(h,name,128)==0 || name.ToString()!="MozillaWindowClass")return true;
         // Gecko publishes the starting inset before showing a browser window.
@@ -195,7 +300,8 @@ sealed class WindowFrame {
         if(!preparing && !IsWindowVisible(h))return true;
         if(pid==0 || !OwnsProcess(pid))return true;
         visiblePids.Add(pid);
-        current.Add(h);
+        if(current.Add(h) && GetPropW(h,FrameOwner)!=controller)
+            SetPropW(h,FrameOwner,controller);
         if(closing.Contains(h) || IsIconic(h)){ClearEdges(h);return true;}
         Edges live;
         if(edges.TryGetValue(h,out live) && live.Sizing)return true;
@@ -213,10 +319,32 @@ sealed class WindowFrame {
             return true;
         }
         int style=GetWindowLongW(h,GWL_STYLE);
-        bool framed=(style&WS_THICKFRAME)!=0 || GetPropW(h,CustomFrame)!=IntPtr.Zero;
+        // A restored chrome window can start out borderless. The explicit
+        // marker distinguishes it from tooltips and native Gecko dialogs.
+        bool framed=(style&WS_THICKFRAME)!=0 || GetPropW(h,CustomFrame)!=IntPtr.Zero ||
+                    GetPropW(h,"Vela.BrowserWindow")!=IntPtr.Zero;
         var screen=Screen.FromHandle(h).Bounds;
         bool full=r.left<=screen.Left && r.top<=screen.Top && r.right>=screen.Right && r.bottom>=screen.Bottom;
-        if(full||IsZoomed(h)||!framed) {
+        const long maximizedMode=1,fullscreenMode=4; // Gecko windowState
+        long mode=GetPropW(h,"Vela.ScreenMode").ToInt64();
+        bool zoomed=IsZoomed(h);
+        // WS_MAXIMIZE switches before the corresponding position change.
+        // Do not queue a mask for the old origin during that interval.
+        if((zoomed && mode==3 && !full) || (!zoomed && mode==maximizedMode && !full))return true;
+        if(full||zoomed||mode==fullscreenMode||!framed) {
+            // F11 from a normal window is already borderless. Never issue an
+            // async resize there: it could overwrite Gecko's restored bounds.
+            if(!motionTick && framed && zoomed && (mode==maximizedMode || mode==fullscreenMode))
+                FitScreen(h,r,mode==fullscreenMode);
+            // Windows can resize before Gecko dispatches sizemodechange.
+            // Preserve the last visible rectangle until the first animation
+            // sample arrives, instead of briefly revealing the whole screen.
+            string prior;
+            if(!motionTick && (zoomed || full) && framed && normalBounds.ContainsKey(h) &&
+               sizes.TryGetValue(h,out prior) && !prior.StartsWith("expand:") &&
+               !reveals.ContainsKey(h) && GetPropW(h,"Vela.ScreenMotion")!=IntPtr.Zero)
+                reveals[h]=new Reveal {remaining=10000,expires=clock.ElapsedMilliseconds+120};
+            if(framed && (zoomed || full || mode==fullscreenMode) && ExpandFrame(h,r))return true;
             ClearEdges(h);
             if(sizes.Remove(h)) SetWindowRgn(h,IntPtr.Zero,true);
             return true;
@@ -245,8 +373,10 @@ sealed class WindowFrame {
         }
         // Clip any non-client pixels outside the real Gecko client area.
         y=Math.Max(1,y);
+        if(mode==3 && !full && w>100 && height>100)
+            normalBounds[h]=new Rect {left=r.left+x,top=r.top+y,right=r.left+right,bottom=r.top+bottom};
         Reveal reveal;
-        bool animating=reveals.TryGetValue(h,out reveal);
+        bool animating=reveals.TryGetValue(h,out reveal) && reveal.remaining==0;
         if(preparing && !animating && !moving.ContainsKey(h)){
             reveal=new Reveal{inset=(int)startInset,expires=clock.ElapsedMilliseconds+350};
             animating=true;
@@ -304,7 +434,7 @@ sealed class WindowFrame {
         // Also cover non-animated closes, popups and shutdown from another window.
         if(type>=0x8001 && type<=0x8003) {
             if(obj!=0 || child!=0 || type==0x8002)return; // Ignore SHOW.
-            if(type==0x8001){current.Remove(h);sizes.Remove(h);} // DESTROY
+            if(type==0x8001){current.Remove(h);sizes.Remove(h);normalBounds.Remove(h);} // DESTROY
             closing.Remove(h);
             reveals.Remove(h);
             moving.Remove(h);
@@ -320,13 +450,15 @@ sealed class WindowFrame {
                 return;
             }
             if(obj==0 && child==0)closing.Remove(h); // Close cancelled.
-            if(updating || obj!=0 || child<0 || child>400)return;
+            bool expand=child>ExpandBase && child<=ExpandBase+10000;
+            if(updating || obj!=0 || child<0 || (child>400 && !expand))return;
             // A close can start before Windows has sent MOVESIZEEND.
             if(child>0)moving.Remove(h);
             if(child==0)reveals.Remove(h);
+            else if(expand)reveals[h]=new Reveal {remaining=child-ExpandBase,expires=clock.ElapsedMilliseconds+500};
             else reveals[h]=new Reveal {inset=child,expires=clock.ElapsedMilliseconds+350};
             updating=true;
-            try{UpdateFrame(h);}finally{updating=false;}
+            try{UpdateFrame(h,true);}finally{updating=false;}
             return;
         }
         if(type==0x000A) { // EVENT_SYSTEM_MOVESIZESTART
@@ -373,6 +505,7 @@ sealed class WindowFrame {
             foreach(int pid in new List<int>(owners.Keys))if(!visiblePids.Contains(pid))ReleaseProcess(pid);
             foreach(int pid in visiblePids)Listen(pid);
             closing.IntersectWith(current);
+            foreach(var h in new List<IntPtr>(normalBounds.Keys))if(!current.Contains(h))normalBounds.Remove(h);
             foreach(var h in new List<IntPtr>(sizes.Keys))if(!current.Contains(h)){ClearEdges(h);sizes.Remove(h);}
             foreach(var h in new List<IntPtr>(moving.Keys))if(!current.Contains(h))moving.Remove(h);
             foreach(var h in new List<IntPtr>(reveals.Keys))if(!current.Contains(h))reveals.Remove(h);
@@ -386,8 +519,11 @@ sealed class WindowFrame {
     }
     public void Run() {
         callback=OnLocation;
-        using(var timer=new System.Windows.Forms.Timer{Interval=32}) {
-            timer.Tick+=delegate{RefreshFrames();if(opened)timer.Interval=140;};
+        using(var timer=new System.Windows.Forms.Timer{Interval=16}) {
+            timer.Tick+=delegate{
+                RefreshFrames();
+                timer.Interval=current.Count>0?140:16;
+            };
             timer.Start();
             try {Application.Run();}
             finally {

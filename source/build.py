@@ -1,5 +1,5 @@
 """Vela for Windows. Run with Python 3.10+ and an extracted, signed Firefox core."""
-import io, os, re, shutil, struct, subprocess, sys, zipfile, json
+import io, os, re, shutil, struct, subprocess, sys, tempfile, zipfile, json
 from pathlib import Path
 from PIL import Image
 import resvg_py
@@ -25,6 +25,18 @@ def replace_once(text,before,after):
     return text.replace(before,after)
 
 def generate(core):
+    # Native window transitions run inside the Vela chrome UI thread.
+    native=BROWSER/'VelaWindow.dll'
+    if shutil.which('gcc'):
+        subprocess.run(['gcc','-std=c11','-m64','-Os','-shared','-static','-s',
+                        SRC/'WindowMotion.c','-o',native,'-luser32','-lgdi32','-lcomctl32'],check=True)
+    elif shutil.which('cl'):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['cl','/nologo','/O2','/LD','/MT',SRC/'WindowMotion.c',
+                            'user32.lib','gdi32.lib','comctl32.lib','/link','/OUT:VelaWindow.dll'],cwd=tmp,check=True)
+            shutil.copyfile(Path(tmp)/'VelaWindow.dll',native)
+    else:
+        raise RuntimeError('Use MinGW-w64 gcc or an x64 Visual Studio developer shell')
     svg=(SRC/'home/mark.svg').read_text(encoding='utf8')
     def png(n):
         return resvg_py.svg_to_bytes(svg_string=svg,width=n,height=n,skip_system_fonts=True)
@@ -162,7 +174,6 @@ def generate(core):
     (dist/'policies.json').write_text(json.dumps({'policies':{'DisableAppUpdate':True,'DontCheckDefaultBrowser':True,'OverrideFirstRunPage':'','OverridePostUpdatePage':''}}))
     csc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     version=next(line for line in (SRC/'Vela.cs').read_text(encoding='utf8').splitlines() if line.startswith('[assembly:AssemblyVersion('))
-    import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         version_file=Path(tmp)/'Version.cs'
         version_file.write_text('using System.Reflection;\n'+version,encoding='ascii')

@@ -8,8 +8,8 @@
   const decel = "cubic-bezier(.05,.7,.1,1)";
   const standard = "cubic-bezier(.2,0,0,1)";
   const emphasized = "cubic-bezier(.2,0,.05,1)";
-  const ready = () => !reduced.matches && !contrast.matches &&
-    !document.hidden && !document.documentElement.hasAttribute("customizing");
+  const ready = (preparing=false) => !reduced.matches && !contrast.matches &&
+    (preparing || !document.hidden) && !document.documentElement.hasAttribute("customizing");
   // Use the address slot, not the floating suggestions panel, as the
   // boundary. This also covers the drag space and gaps between buttons.
   const nav=document.getElementById("nav-bar");
@@ -487,9 +487,10 @@
     const view=e.target.querySelector("panelmultiview,.panel-subview-body,#editBookmarkPanelContent");
     slots.get(view)?.get("panel")?.cancel();
   },true);
-  // Give the launcher the same progress as the composited UI. No frame
-  // bridge is needed for maximized windows or the headless test runner.
+  // Give the launcher the same progress as the composited UI. Maximized
+  // windows only need the frame bridge while their outline is changing.
   const windowInset=210; // 2.1% per edge, in ten-thousandths of the client size.
+  const minimizeInset=380; // Match the launcher's 0..400 frame range.
   const frameClosing=401; // Outside the 0..400 inset range, see WindowFrame.
   const auxiliary="[popup-window],[chromehidden],[web-extension-popup-window]";
   function exitAudio(quit){
@@ -517,8 +518,8 @@
       }
     };
   }
-  function frameBridge(prepare=false){
-    if(Services.appinfo.OS!=="WINNT" || window.windowState!==window.STATE_NORMAL)return null;
+  function frameBridge(prepare=false,screenTransition=false){
+    if(Services.appinfo.OS!=="WINNT" || (!screenTransition && window.windowState!==window.STATE_NORMAL))return null;
     let lib;
     try {
       const handle=window.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow).nativeHandle;
@@ -539,6 +540,24 @@
       }
       let previous=-1;
       return {
+        // The native frame keeps the old visible region in screen space
+        // until playback starts. Measure in device pixels, then use ratios
+        // so the transform also works on scaled and left-hand monitors.
+        pose(){
+          const rect=ctypes.int32_t.array(4);
+          const read=(name,out)=>lib.declare(name,ctypes.winapi_abi,ctypes.int32_t,
+            ctypes.uintptr_t,ctypes.int32_t.ptr)(hwnd,out.addressOfElement(0));
+          const clip=rect(),outer=rect(),client=rect(),origin=rect();
+          if(!read("GetWindowRgnBox",clip) || !read("GetWindowRect",outer) ||
+             !read("GetClientRect",client) || !read("ClientToScreen",origin))return null;
+          const w=client[2],h=client[3];
+          if(w<100 || h<100)return null;
+          const x=outer[0]-origin[0],y=outer[1]-origin[1];
+          const left=Math.max(0,clip[0]+x),top=Math.max(0,clip[1]+y);
+          const right=Math.min(w,clip[2]+x),bottom=Math.min(h,clip[3]+y);
+          if(right-left<64 || bottom-top<64)return null;
+          return {x:left/w,y:top/h,w:(right-left)/w,h:(bottom-top)/h};
+        },
         release(){release?.();release=null;},
         set(value,force=false){
           if(force || value!==previous)notify(0x01A7,hwnd,0,value);
@@ -549,6 +568,32 @@
     }catch(error){
       lib?.close();
       console.warn("Vela frame motion",error);
+      return null;
+    }
+  }
+  function systemMinimize(){
+    if(Services.appinfo.OS!=="WINNT" ||
+       Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless)return null;
+    let lib;
+    try {
+      const {ctypes:c}=ChromeUtils.importESModule("resource://gre/modules/ctypes.sys.mjs");
+      const hwnd=c.uintptr_t(Number(window.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow).nativeHandle));
+      const file=Services.dirsvc.get("XREExeF",Ci.nsIFile).parent;
+      file.append("browser");
+      file.append("VelaWindow.dll");
+      lib=c.open(file.path);
+      const declare=(name,type)=>lib.declare(name,c.winapi_abi,type,c.uintptr_t);
+      const attach=declare("Attach",c.int32_t), requested=declare("Requested",c.int32_t);
+      const commit=declare("Commit",c.void_t), detach=declare("Detach",c.void_t);
+      if(!attach(hwnd)){lib.close();return null;}
+      return {
+        requested:()=>requested(hwnd),
+        commit:()=>commit(hwnd),
+        dispose(){detach(hwnd);lib.close();}
+      };
+    }catch(error){
+      lib?.close();
+      console.warn("Vela system minimize",error);
       return null;
     }
   }
@@ -583,37 +628,72 @@
       return;
     }
     let current,closing=false;
-    const allowed=()=>ready() && !Services.startup.shuttingDown &&
+    const system=systemMinimize();
+    let minimized=window.windowState===window.STATE_MINIMIZED;
+    let lastMode=window.windowState;
+    let hasNormalBounds=lastMode===window.STATE_NORMAL;
+    let normalPose;
+    // FLIP the live document from the old rectangle to the new client area.
+    // Use the animation's eased time for both content and native corners.
+    const screenKey=(t,box)=>{
+      const {x,y,w,h}=box ?? {x:.045,y:.045,w:.91,h:.91};
+      // When the two aspect ratios differ a lot, crop the excess inside
+      // the rounded frame instead of stretching text and icons.
+      const width=Math.max(w,h*.8),height=Math.max(h,w*.8);
+      const left=x+(w-width)/2;
+      return {transformOrigin:"0 0",transform:
+        `translate(${100*left*t}%, ${100*y*t}%) scale(${1-(1-width)*t}, ${1-(1-height)*t})`};
+    };
+    const allowed=(preparing=false)=>ready(preparing) && !Services.startup.shuttingDown &&
       window.windowState!==window.STATE_MINIMIZED &&
       !document.documentElement.matches("[inDOMFullscreen],[inFullscreen],[window-modal-open]");
-    function play(exit,complete,audio,visual=true){
-      const from=current?.amount() ?? (exit?0:1);
-      current?.cancel();
-      const duration=exit?180:300;
-      const frame=visual ? initialFrame || frameBridge() : null;
+    function play(kind,complete,audio,visual=true){
+      const fold=kind==="minimize" || kind==="restore";
+      const expand=kind==="expand" || kind==="unmaximize";
+      const screen=expand || kind==="fullscreen" || kind==="contract";
+      const exit=kind==="close" || kind==="minimize" || kind==="unmaximize";
+      const inset=expand ? 0 : screen ? -280 : fold?minimizeInset:windowInset;
+      const from=current?.amount() ?? (exit?0:inset);
+      const dim=expand ? 1 : screen ? .94 : .14;
+      const fromOpacity=current?.opacity() ?? (exit?1:dim);
+      const remaining=expand ? current?.remaining?.() ?? (exit?0:1) : 0;
+      current?.cancel(expand || (!screen && !current.screen));
+      const duration=screen ? (exit?235:expand?315:215) : fold?(exit?165:260):(exit?180:300);
+      const frame=visual ? initialFrame || frameBridge(false,expand) : null;
       initialFrame=null;
-      const key=value=>({transform:"scale("+(1-2*windowInset/10000*value)+")",opacity:1-.86*value});
-      const end=exit?1:0;
-      const animation=document.body.animate(visual?[key(from),key(end)]:[],{
-        duration,easing:exit?"cubic-bezier(.3,0,.8,.15)":"cubic-bezier(.24,0,.2,1)",
-        fill:"both",id:exit?"vela-window-close":"vela-window-open"
+      const key=(value,opacity)=>({transform:"scale("+(1-2*value/10000)+")",opacity});
+      const end=exit?inset:0, endOpacity=exit ? dim : 1;
+      if(expand && !exit)normalPose=frame?.pose();
+      const screenFrames=()=>[screenKey(remaining,normalPose),screenKey(exit?1:0,normalPose)];
+      const frames=expand?screenFrames():[key(from,fromOpacity),key(end,endOpacity)];
+      const animation=document.body.animate(visual?frames:[],{
+        duration,easing:screen?standard:exit?"cubic-bezier(.3,0,.8,.15)":fold?decel:"cubic-bezier(.24,0,.2,1)",
+        fill:"both",id:"vela-window-"+kind
       });
       active.add(animation);
       let raf,timeout,finished=false;
-      const amount=()=>from+(end-from)*(animation.effect.getComputedTiming().progress??0);
+      const progress=()=>animation.effect.getComputedTiming().progress??0;
+      const amount=()=>from+(end-from)*progress();
+      const opacity=()=>fromOpacity+(endOpacity-fromOpacity)*progress();
+      const fraction=()=>remaining+((exit?1:0)-remaining)*progress();
+      const signal=()=>{
+        if(!expand)return Math.max(0,Math.round(amount()));
+        const value=Math.round(10000*fraction());
+        return value ? 1000+value : 0;
+      };
       function sync(){
-        frame?.set(Math.round(windowInset*amount()));
+        frame?.set(signal());
         // Use the Material exit curve in perceptual rather than linear gain.
-        if(audio)audio((1-(animation.effect.getComputedTiming().progress??0))**4);
+        if(audio)audio((1-progress())**4);
         raf=requestAnimationFrame(sync);
       }
-      function cancel(){
+      function cancel(replaced=false){
         if(current?.cancel!==cancel)return;
         current=null;
         clearTimeout(timeout);
         cancelAnimationFrame(raf);
         if(!window.closed && !Services.startup.shuttingDown){
-          frame?.set(0);
+          if(!replaced)frame?.set(0);
           audio?.(null);
         }
         frame?.dispose();
@@ -629,12 +709,33 @@
         // Keep the outline on that pose until the window actually goes away.
         cancelAnimationFrame(raf);
         audio?.(0);
-        frame?.set(windowInset);
+        if(kind==="unmaximize"){
+          // Give the native clip its own frame before changing window
+          // bounds. An in-flight region update can undo a synchronous restore.
+          const restore=()=>{
+            if(current?.cancel!==cancel)return;
+            // The restored client already has its final size and origin.
+            // Drop the transform before Gecko lays it out a second time.
+            animation.cancel();
+            try{if(window.windowState===window.STATE_MAXIMIZED)window.restore();}
+            finally{cancel();}
+          };
+          raf=requestAnimationFrame(restore);
+          timeout=setTimeout(restore,90);
+          return;
+        }
+        frame?.set(inset);
+        if(kind==="minimize"){
+          // A minimized window stops painting. Release the animation and
+          // mask immediately, without entering the shutdown or audio path.
+          try{if(system)system.commit();else window.minimize();}finally{cancel();}
+          return;
+        }
         // A cancelled quit, unload prompt or policy must leave a usable window.
         timeout=setTimeout(()=>{if(!Services.startup.shuttingDown)cancel();},240);
         complete();
       }
-      current={amount,cancel};
+      current={kind,screen,amount,opacity,cancel,remaining:expand?fraction:null};
       if(exit){
         if(frame || audio)sync();
         timeout=setTimeout(finish,duration+120);
@@ -643,25 +744,67 @@
         // refresh. Hold the first pose until the window can present frames.
         animation.pause();
         animation.currentTime=0;
-        frame?.set(windowInset);
-        timeout=setTimeout(cancel,900);
-        raf=requestAnimationFrame(()=>{
-          frame?.set(windowInset,true);
-          raf=requestAnimationFrame(()=>{
-            frame?.set(windowInset,true);
-            frame?.release();
-            animation.play();
-            if(frame)sync();
-          });
+        frame?.set(signal());
+        timeout=setTimeout(()=>cancel(),900);
+        const start=()=>{
+          frame?.set(signal(),true);
+          if(expand){
+            // Gecko may publish sizemodechange before the final DPI and
+            // client margins are available. Correct the paused keyframe.
+            normalPose=frame?.pose() ?? normalPose;
+            animation.effect.setKeyframes(screenFrames());
+          }
+          frame?.release();
+          animation.play();
+          if(frame)sync();
+        };
+        raf=requestAnimationFrame(expand?start:()=>{
+          frame?.set(signal(),true);
+          raf=requestAnimationFrame(start);
         });
       }
       animation.finished.then(finish,finish);
     }
-    if(allowed())play(false);
+    if(allowed())play("open");
     else {
       initialFrame?.dispose();
       initialFrame=null;
     }
+    // Both Windows and Gecko announce a mode change. Handle each pair
+    // once, including double-click, Win+Up and F11, without replaying on focus.
+    function onWindowState(){
+      const mode=window.windowState, previous=lastMode;
+      if(mode===previous)return;
+      lastMode=mode;
+      if(mode===window.STATE_NORMAL)hasNormalBounds=true;
+      if(mode===window.STATE_MINIMIZED){
+        minimized=true;
+        if(!closing)current?.cancel();
+        return;
+      }
+      const restoring=minimized;
+      minimized=false;
+      if(closing || Services.startup.shuttingDown || !ready(true) ||
+         document.documentElement.matches("[inDOMFullscreen],[window-modal-open]"))return;
+      if(restoring){
+        if(allowed(true))play("restore");
+        return;
+      }
+      if(current?.kind==="unmaximize"){current.cancel();return;}
+      if(mode===window.STATE_NORMAL)play("contract");
+      else if(mode===window.STATE_MAXIMIZED || mode===window.STATE_FULLSCREEN)
+        play(previous===window.STATE_NORMAL?"expand":"fullscreen");
+    }
+    window.addEventListener("sizemodechange",onWindowState);
+    document.addEventListener("visibilitychange",onWindowState);
+    // Do not call into JS from a Win32 callback. Consume pending requests
+    // on the regular chrome event loop, including requests from the taskbar.
+    const poll=system && setInterval(()=>{
+      if(minimized || closing || current?.kind==="minimize" || !system.requested())return;
+      if(!allowed()){system.commit();return;}
+      try{play("minimize");}
+      catch(error){current?.cancel();system.commit();}
+    },32);
     function close(event,quit){
       if(closing)return true;
       if(Services.startup.shuttingDown)return false;
@@ -679,13 +822,31 @@
           if(!window.closed && !Services.startup.shuttingDown)current?.cancel();
         }
       };
-      try {play(true,commit,audio,visual);}
+      try {play("close",commit,audio,visual);}
       catch(error){current?.cancel();closing=false;return false;}
       return true;
     }
     window.addEventListener("command",event=>{
       if(!event.isTrusted || event.defaultPrevented)return;
       const id=event.target.id;
+      if(id==="cmd_restoreWindow" && hasNormalBounds && window.windowState===window.STATE_MAXIMIZED && !closing && allowed()){
+        if(current?.kind!=="unmaximize"){
+          try{play("unmaximize");}
+          catch(error){current?.cancel();return;}
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if(id==="cmd_minimizeWindow" && !closing && allowed()){
+        if(current?.kind!=="minimize"){
+          try{play("minimize");}
+          catch(error){current?.cancel();return;}
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if(id!=="cmd_closeWindow" && id!=="cmd_quitApplication")return;
       if(close(event,id==="cmd_quitApplication")){
         event.preventDefault();
@@ -698,6 +859,8 @@
     }
     window.addEventListener("DOMWillOpenModalDialog",()=>current?.cancel(),true);
     window.addEventListener("unload",()=>{
+      clearInterval(poll);
+      system?.dispose();
       const frame=frameBridge();
       frame?.set(frameClosing);
       frame?.dispose();

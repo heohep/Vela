@@ -56,7 +56,8 @@ Vela проверяет новые выпуски на GitHub при запус�
 Сборка из исходников
 Штатное автообновление Mozilla отключено, чтобы оно не заменило интерфейс.
 Для новой сборки запустите Update.cmd. Нужны интернет, Python с pip,
-7-Zip и компилятор .NET Framework 4 для Windows. Скрипт загружает русскую
+7-Zip, компилятор .NET Framework 4 и MinGW-w64 GCC или MSVC x64 для
+сборки VelaWindow.dll. Скрипт загружает русскую
 версию Firefox с сайта Mozilla, проверяет подпись, устанавливает библиотеки
 сборки во временную папку и создаёт рядом отдельную папку с датой.
 Исходная копия остаётся на месте. Если Firefox изменит внутреннюю разметку,
@@ -65,6 +66,7 @@ Vela проверяет новые выпуски на GitHub при запус�
 Исходники
 source/Update.cs, Update.xaml, VelaUpdate.sys.mjs и update.js — обновление Vela.
 source/Vela.cs и source/Edges.cs — запуск, внешний контур и сглаживание.
+source/WindowMotion.c — сворачивание окна Vela с панели задач Windows.
 source/frame.css и source/rail.css — оформление окна и вкладок.
 source/motion.css и source/motion.js — переходы, отклик кнопок и вкладок.
 source/surfaces.css — анимации внутренних панелей и настроек.
