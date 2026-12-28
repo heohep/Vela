@@ -286,6 +286,71 @@
   clip-path:inset(0 round 16px);
   margin:0 6px 6px 0 !important;
 }
+/* Keep the remote browser at the full client size while the moving
+   tabbox clips it. The page sees one native resize per transition. */
+body[vela-window-sizing] #tabbrowser-tabpanels[vela-fixed-page] {
+  position:absolute !important;
+  inset:0 auto auto 0 !important;
+  width:calc(100vw - var(--vela-page-width)) !important;
+  height:calc(100vh - var(--vela-page-height)) !important;
+  opacity:calc(1 - .18 * var(--vela-normal,0));
+  will-change:opacity;
+}
+body[vela-window-sizing] #tabbrowser-tabbox {overflow:clip !important}
+@property --vela-bottom-gap {
+  syntax:"<length>";
+  inherits:false;
+  initial-value:0px;
+}
+body[vela-window-sizing] {
+  opacity:var(--vela-reveal-opacity,1);
+  position:absolute !important;
+  width:auto !important;
+  height:auto !important;
+  min-width:0 !important;
+  min-height:0 !important;
+  transform:translate(0) !important;
+}
+:root:not([privatebrowsingmode],[inDOMFullscreen]) body[vela-window-sizing] {
+  --vela-full-inner:var(--toolbarbutton-padding-inner);
+  --vela-full-outer:var(--toolbarbutton-padding-outer);
+  & :is(#nav-bar,#tabbrowser-tabbox) {--vela-maximized:calc(1 - var(--vela-normal))}
+  --vela-end-radius:16px;
+  --vela-end-margin:6px;
+  & #nav-bar {
+    --toolbarbutton-padding-inner:calc(var(--vela-inner,var(--vela-full-inner)) * var(--vela-normal) + var(--vela-full-inner) * var(--vela-maximized)) !important;
+    --toolbarbutton-padding-outer:calc(var(--vela-outer,var(--vela-full-outer)) * var(--vela-normal) + var(--vela-full-outer) * var(--vela-maximized)) !important;
+    padding-inline:calc(10px + var(--vela-nav-delta) * var(--vela-normal)) !important;
+    padding-block:calc(5px + 1px * var(--vela-normal)) calc(5px - 1px * var(--vela-normal)) !important;
+    & toolbarspring:not(#vertical-spacer) {
+      --vela-spring-end:16px;
+      max-width:calc(var(--vela-spring,var(--vela-new-spring)) * var(--vela-normal) + var(--vela-spring-end) * var(--vela-maximized)) !important;
+      min-width:0 !important;
+      transition:none !important;
+    }
+    &:has(#vela-player:not([hidden],[inert])) #urlbar-container + toolbarspring {--vela-spring-end:5px}
+  }
+  & #sidebar-container:not([vela-update-visible]) {padding-block-end:var(--vela-bottom-gap) !important}
+  & #nav-bar #urlbar-container {transition:none !important}
+  &:has(#sidebar-container[sidebar-launcher-expanded]:not([hidden],[sidebar-positionend])) #nav-bar #urlbar-container {
+    padding-inline-start:max(0px,calc(var(--vela-url-normal,0px) * var(--vela-normal) + var(--vela-url-full,0px) * var(--vela-maximized))) !important;
+  }
+  & #tabbrowser-tabbox {
+    --vela-edge:calc(var(--vela-normal) * (2 - var(--vela-normal)));
+    --vela-page-corners:calc(var(--vela-end-radius) + (56px - var(--vela-end-radius)) * var(--vela-edge)) !important;
+    --vela-frame-margin:calc(var(--vela-end-margin) + (12px - var(--vela-end-margin)) * var(--vela-edge));
+    border-radius:var(--vela-page-corners) !important;
+    clip-path:inset(0 round var(--vela-page-corners)) !important;
+    /* Pull the clip in on all four sides without scaling the remote page. */
+    --vela-squeeze:calc(4 * var(--vela-normal) * (1 - var(--vela-normal)) * min(14px,1.3vmin));
+    --vela-gap:calc(var(--vela-frame-margin) + var(--vela-squeeze));
+    margin:var(--vela-squeeze) var(--vela-gap) var(--vela-gap) calc(1px * var(--vela-edge) + var(--vela-squeeze)) !important;
+  }
+}
+:root[inFullscreen]:not([privatebrowsingmode],[inDOMFullscreen]) body[vela-window-sizing] {
+  --vela-end-radius:0px;
+  --vela-end-margin:0px;
+}
 @media (prefers-reduced-motion: reduce) {
   #nav-bar *,#urlbar > .urlbar-background {transition:none !important}
 }

@@ -45,10 +45,10 @@ window.addEventListener("load", () => {
     if (room !== r) return;
     const s = r.track;
     text("status",r.lost ? "Связь прервалась…" : (r.relay ? "Сервер" : "Напрямую")+" · 2 из 2");
-    text("title",s?.title || (r.host ? "Открыть SoundCloud" : "Ждём трек"));
+    text("title",s?.title || (r.host ? "SoundCloud" : "Ждём трек"));
     text("detail",r.note || (s ? (s.playing ? "Сейчас играет" : "На паузе") :
-      r.host ? "Включи публичный трек" : "Музыку выбирает создатель"));
-    el("source").disabled = !r.host && !r.tab;
+      r.host ? "Включи публичный трек в SoundCloud" : "Музыку выбирает создатель"));
+    el("source").disabled = !r.retryable;
     for (const id of ["play","prev","next"]) el(id).disabled = !s || !may(r,id) || r.lost;
     el("play").setAttribute("aria-label",s?.playing ? "Пауза" : "Воспроизвести");
     el("play").querySelector("path").setAttribute("d",s?.playing ?
@@ -72,9 +72,7 @@ window.addEventListener("load", () => {
       clearTimeout(r.expiry);
       clearInterval(r.timer);
       r.wire?.close();
-      if (!r.host && soundcloud(r.tab)) {
-        try { r.tab.linkedBrowser.browsingContext?.mediaController?.pause("user"); } catch {}
-      }
+      stopAudio(r);
     }
     el("code").value = "";
     el("rights").hidden = true;
@@ -111,6 +109,7 @@ window.addEventListener("load", () => {
     if (state === "failed") return leave(connectionError(r));
     if (state === "lost") {
       r.lost = true;
+      stopAudio(r);
       timeout(r,15000);
       return update(r);
     }
@@ -139,7 +138,7 @@ window.addEventListener("load", () => {
       const Transport = r.relay ? VelaRoomRelay : VelaRoomChannel;
       r.wire = new Transport(host,m => receive(r,m),state => status(r,state),r.world);
       timeout(r,300000);
-      if (!host) return pairing(r,"Вход в комнату","Вставь приглашение друга. Его треки откроются в отдельной вкладке SoundCloud.",false,true);
+      if (!host) return pairing(r,"Вход в комнату","Оставь SoundCloud открытым и вставь приглашение. Музыка включится сама.",false,true);
       pairing(r,"Создаём комнату…",r.world ? "Ищем доступный маршрут…" : "Готовим приглашение.",false,false);
       r.code = await r.wire.invite();
       if (room === r) pairing(r,"Пригласи друга","Отправь приглашение, затем вставь ответ друга в течение 5 минут. Друг услышит треки из твоей вкладки SoundCloud.",true,true);
@@ -206,7 +205,7 @@ window.addEventListener("load", () => {
   };
   window.addEventListener("unload", () => {if (room) leave();},{once:true});
 
-  const origin = "https://soundcloud.com";
+  const {createRoomAudio} = ChromeUtils.importESModule("resource:///actors/RoomAudio.sys.mjs");
   function soundcloud(tab) {
     return tab && !tab.closing && /^https:\/\/(www\.)?soundcloud\.com\//.test(tab.linkedBrowser?.currentURI?.spec);
   }
@@ -227,17 +226,30 @@ window.addEventListener("load", () => {
     return {path:s.path,title:clean(s.title,120) || s.path.split("/")[2].replaceAll("-"," "),
       playing:s.playing,time:Math.min(s.time,s.duration),duration:s.duration};
   }
-  function openTab(path) {
-    return gBrowser.addTab(origin+path,{inBackground:false,
-      triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({})});
+  function stopAudio(r,keepPlayer=false) {
+    if (r.controlled) {
+      try { player(r.tab,{path:r.controlled,play:false})?.catch(()=>{}); } catch {}
+    }
+    r.controlled = r.path = r.widgetPath = null;
+    r.pending = r.attempt = r.waiting = 0;
+    if (keepPlayer && r.audio && !r.failed) {
+      r.audio.sync(null).catch(()=>{});
+      r.retryable = r.retry = false;
+      r.started = performance.now();
+    } else closeWidget(r);
+    r.note = "";
+  }
+  function closeWidget(r) {
+    r.audio?.close();
+    r.audio = r.widgetPath = null;
+    r.retryable = r.retry = r.failed = false;
   }
   el("source").onclick = () => {
-    if (!room) return;
-    if (room.host && !soundcloud(room.tab)) room.tab = hostTab() || openTab("/");
-    if (room.tab && !room.tab.closing) {
-      gBrowser.selectedTab = room.tab;
-      PanelUI.hide();
-    }
+    if (!room?.retryable) return;
+    if (room.failed) closeWidget(room);
+    else room.audio?.resume();
+    room.retry = true;
+    tick(room);
   };
   function broadcast(r) {
     r.sent = performance.now();
@@ -320,53 +332,76 @@ window.addEventListener("load", () => {
       r.wire.send({type:"ping",stamp:now});
     }
     const s = r.track;
-    if (!s) {
-      if (r.path && soundcloud(r.tab)) r.tab.linkedBrowser.browsingContext.mediaController?.pause("user");
-      r.path = null;
-      r.note = "";
-      return;
-    }
-    if (r.tab?.closing || (r.tab && !r.tab.linkedBrowser)) return leave("Вкладка комнаты закрыта.");
-    if (r.path !== s.path) {
-      if (now-r.navigated < 1300) return;
-      if (!r.tab) {
-        r.tab = openTab(s.path);
-        gBrowser.selectedTab = r.tab;
-      }
-      else {
-        if (!soundcloud(r.tab)) return leave("Вкладка комнаты покинула SoundCloud.");
-        r.tab.linkedBrowser.loadURI(Services.io.newURI(origin+s.path),
-          {triggeringPrincipal:Services.scriptSecurityManager.createNullPrincipal({})});
-      }
-      r.navigated = now;
-      r.path = s.path;
-      r.note = "Загружаем трек…";
-      r.tried = false;
-      return;
-    }
+    if (!s) return stopAudio(r);
     if (!soundcloud(r.tab)) {
-      if (now-r.navigated > 7000) leave("Открой SoundCloud и подключись снова.");
-      return;
+      stopAudio(r);
+      r.tab = [...gBrowser.tabs].find(t=>t.selected && soundcloud(t)) || hostTab();
+      if (!r.tab) {
+        r.note = "Открой SoundCloud, музыка включится сама";
+        return;
+      }
+    }
+    if (r.path !== s.path) {
+      stopAudio(r,true);
+      r.path = s.path;
     }
     const local = await player(r.tab);
-    if (room !== r || r.track !== s) return;
-    if (!local || local.path !== s.path) {
-      if (s.playing && now-r.navigated > 1500 && (!r.tried || now-r.tried > 2200 && now-r.navigated < 7000)) {
-        r.tried = now;
-        await player(r.tab,{path:s.path,play:true,startPage:true});
+    if (room !== r || r.lost || r.track !== s || !soundcloud(r.tab)) return;
+    const expected = Math.min(s.duration,s.time+(s.playing ? (performance.now()-r.received)/1000+r.lag : 0));
+    const sameTrack = local?.path === s.path;
+    if (sameTrack && (!s.playing || local.playing)) r.waiting = r.attempt = 0;
+    if (sameTrack && (!r.widgetPath || local.playing) &&
+        (!r.waiting || now-r.waiting<3500)) {
+      closeWidget(r);
+      r.controlled = s.path;
+      r.note = "";
+      const data = {path:s.path};
+      if (Math.abs(local.time-expected) > (s.playing ? .65 : .16)) data.time = expected;
+      if (s.playing !== local.playing && (!s.playing || !r.attempt || now-r.attempt>1700)) {
+        data.play = s.playing;
+        r.attempt = now;
+        if (s.playing && !r.waiting) r.waiting = now;
       }
-      if (now-r.navigated > 3800) r.note = "Открой трек и нажми Play";
+      if ("play" in data || "time" in data) await player(r.tab,data);
       return;
     }
-    const expected = Math.min(s.duration,s.time+(s.playing ? (performance.now()-r.received)/1000+r.lag : 0));
-    const data = {path:s.path};
-    if (Math.abs(local.time-expected) > (s.playing ? .65 : .16)) data.time = expected;
-    if (s.playing !== local.playing && (!r.attempt || now-r.attempt > 1700)) {
-      data.play = s.playing;
-      r.attempt = now;
+    if (r.widgetPath !== s.path) {
+      if (!s.playing) { r.note = ""; return; }
+      if (!sameTrack && !r.pending) {
+        const started = await player(r.tab,{path:s.path,start:true,play:true});
+        if (room !== r || r.lost || r.track?.path !== s.path || !soundcloud(r.tab)) return;
+        if (started) {
+          r.controlled = s.path;
+          r.pending = now + 3500;
+          r.note = "Загружаем трек…";
+        }
+      }
+      if (now < r.pending || r.track !== s) return;
     }
-    r.note = s.playing && !local.playing ? "Открой трек и нажми Play" : "";
-    if ("play" in data || "time" in data) await player(r.tab,data);
+    // A track outside the loaded list can still play in the SoundCloud
+    // widget. Never navigate the guest's tab, even on a widget failure.
+    if (!r.audio) {
+      r.audio = createRoomAudio(window);
+      r.started = now;
+    }
+    if (!r.widgetPath && local?.playing && !sameTrack) {
+      // Avoid two songs at once. The actor also checks that the same
+      // track is still active before applying the pause.
+      await player(r.tab,{path:local.path,play:false});
+      if (room !== r || r.lost || r.track !== s || !soundcloud(r.tab)) return;
+    }
+    const audio = r.audio;
+    r.widgetPath = s.path;
+    const retry = !!r.retry;
+    r.retry = false;
+    const result = await audio.sync({path:s.path,playing:s.playing,time:expected,retry});
+    if (room !== r || r.audio !== audio || r.track !== s) return;
+    if (result !== "loading" && result !== "error") r.started = now;
+    r.failed = result === "error" || now-r.started > 15000;
+    r.retryable = r.failed || result === "blocked";
+    r.note = r.failed ? "Не удалось включить · Повторить" :
+      result === "blocked" ? "Нажми, чтобы включить звук" :
+      result === "loading" ? "Загружаем трек…" : "";
   }
   async function tick(r) {
     if (r !== room || r.polling || r.lost) return;
@@ -374,7 +409,7 @@ window.addEventListener("load", () => {
     try {
       const now = performance.now();
       if (r.host) {
-        if (!r.tab) r.tab = hostTab();
+        if (!soundcloud(r.tab)) r.tab = hostTab();
         const s = track(await player(r.tab));
         if (room !== r) return;
         const old = r.track;
@@ -388,7 +423,13 @@ window.addEventListener("load", () => {
         r.sample = now;
         if (changed || !r.sent || now-r.sent > 1200) broadcast(r);
       } else await follow(r,now);
-    } catch { r.note = "Проверь вкладку SoundCloud"; }
+    } catch {
+      if (r.host) r.note = "Проверь вкладку SoundCloud";
+      else {
+        r.failed = r.retryable = true;
+        r.note = "Не удалось включить · Повторить";
+      }
+    }
     finally { r.polling = false; update(r); }
   }
 },{once:true});

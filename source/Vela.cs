@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 [assembly:AssemblyTitle("Vela")]
 [assembly:AssemblyProduct("Vela Browser")]
-[assembly:AssemblyVersion("0.1.6.0")]
+[assembly:AssemblyVersion("0.1.7.0")]
 static class Vela {
     // Each frame controller observes only its own engine path. Two installs
     // must not prevent one another from acquiring the controller.
@@ -115,6 +115,7 @@ sealed class WindowFrame {
     [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool repaint);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attribute,ref int value,int length);
     [DllImport("user32.dll")] static extern int GetWindowRgn(IntPtr hwnd,IntPtr region);
+    [DllImport("user32.dll")] static extern int GetWindowRgnBox(IntPtr hwnd,out Rect box);
     [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int x1,int y1,int x2,int y2);
     [DllImport("gdi32.dll")] static extern bool PtInRegion(IntPtr region,int x,int y);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out Rect rect);
@@ -251,8 +252,7 @@ sealed class WindowFrame {
         const uint noZOrder=4,noActivate=16,noOwnerZOrder=512,asyncPos=0x4000;
         SetWindowPos(h,IntPtr.Zero,x,y,width,size,noZOrder|noActivate|noOwnerZOrder|asyncPos);
     }
-    // Resize the native window once. Reveal the live viewport from its
-    // previous screen coordinates, without forcing a page reflow per frame.
+    // Keep the native region aligned with the live chrome layout.
     bool ExpandFrame(IntPtr h,Rect outer) {
         Reveal reveal;
         Rect from,client;
@@ -264,7 +264,10 @@ sealed class WindowFrame {
         if(w<100 || height<100 || origin.x==-32000 || origin.y==-32000)return true;
         // The browser thread has already anchored the old region. Do not
         // rewrite it while Windows and Gecko are still negotiating the size.
-        if(reveal.remaining==10000 && GetPropW(h,"Vela.Anchor")!=IntPtr.Zero)return true;
+        if(reveal.remaining==10000 && GetPropW(h,"Vela.Anchor")!=IntPtr.Zero &&
+           GetWindowRgnBox(h,out client)==3 &&
+           Math.Abs(outer.left+client.left-from.left)<=1 && Math.Abs(outer.top+client.top-from.top)<=1 &&
+           Math.Abs(outer.left+client.right-from.right)<=1 && Math.Abs(outer.top+client.bottom-from.bottom)<=1)return true;
         Rect now;
         if(!GetWindowRect(h,out now) || now.left!=outer.left || now.top!=outer.top ||
            now.right!=outer.right || now.bottom!=outer.bottom)return true;
@@ -277,11 +280,15 @@ sealed class WindowFrame {
         if(right-left<64 || bottom-top<64)return false;
         int dpi=96;
         try {dpi=Math.Max(1,(int)GetDpiForWindow(h));}catch(EntryPointNotFoundException){}
-        int radius=(int)Math.Round(t*Math.Min(68*dpi/96,Math.Min((from.right-from.left)/9,(from.bottom-from.top)/6)));
+        // Same contour as --vela-edge in frame.css. Keep the corners
+        // rounded through the fast part of the spring, then flatten them.
+        double edge=t*(2-t);
+        int radius=(int)Math.Round(edge*Math.Min(68*dpi/96,Math.Min((from.right-from.left)/9,(from.bottom-from.top)/6)));
         radius=Math.Min(radius,Math.Min(right-left,bottom-top)/2-1);
         string key="expand:"+left+","+top+","+right+","+bottom+","+radius;
         string previous;
-        if(sizes.TryGetValue(h,out previous) && previous==key)return true;
+        if(sizes.TryGetValue(h,out previous) && previous==key && GetWindowRgnBox(h,out client)!=0 &&
+           client.left==left && client.top==top && client.right==right && client.bottom==bottom)return true;
         IntPtr shape=radius>0 ? Edges.Solid(left,top,right,bottom,radius) : CreateRectRgn(left,top,right,bottom);
         if(shape==IntPtr.Zero)return false;
         if(SetWindowRgn(h,shape,false)==0){DeleteObject(shape);return false;}
@@ -343,7 +350,7 @@ sealed class WindowFrame {
             if(!motionTick && (zoomed || full) && framed && normalBounds.ContainsKey(h) &&
                sizes.TryGetValue(h,out prior) && !prior.StartsWith("expand:") &&
                !reveals.ContainsKey(h) && GetPropW(h,"Vela.ScreenMotion")!=IntPtr.Zero)
-                reveals[h]=new Reveal {remaining=10000,expires=clock.ElapsedMilliseconds+120};
+                reveals[h]=new Reveal {remaining=10000,expires=clock.ElapsedMilliseconds+1800};
             if(framed && (zoomed || full || mode==fullscreenMode) && ExpandFrame(h,r))return true;
             ClearEdges(h);
             if(sizes.Remove(h)) SetWindowRgn(h,IntPtr.Zero,true);
@@ -455,7 +462,16 @@ sealed class WindowFrame {
             // A close can start before Windows has sent MOVESIZEEND.
             if(child>0)moving.Remove(h);
             if(child==0)reveals.Remove(h);
-            else if(expand)reveals[h]=new Reveal {remaining=child-ExpandBase,expires=clock.ElapsedMilliseconds+500};
+            else if(expand){
+                // Multiple WinEvents can queue during one paint. Sample the
+                // latest position once instead of presenting stale frames.
+                long latest=GetPropW(h,"Vela.FrameSample").ToInt64()-1;
+                if(latest>ExpandBase && latest<=ExpandBase+10000)child=(int)latest;
+                Reveal last;
+                if(reveals.TryGetValue(h,out last) && last.remaining==child-ExpandBase &&
+                   last.expires>clock.ElapsedMilliseconds)return;
+                reveals[h]=new Reveal {remaining=child-ExpandBase,expires=clock.ElapsedMilliseconds+2000};
+            }
             else reveals[h]=new Reveal {inset=child,expires=clock.ElapsedMilliseconds+350};
             updating=true;
             try{UpdateFrame(h,true);}finally{updating=false;}

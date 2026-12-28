@@ -1,3 +1,6 @@
+// Let sites recognize the Firefox engine while retaining Vela's product
+// name. Gecko supplies the current Firefox version on each engine update.
+pref("general.useragent.compatMode.firefox", true);
 pref("sidebar.verticalTabs", true);
 pref("sidebar.position_start", true);
 pref("sidebar.visibility", "always-show");

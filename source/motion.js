@@ -142,21 +142,35 @@
   // Ease the live page's width and height independently. Only the outer
   // window drives this, so changing the tabbox can't feed back into itself.
   const viewport=document.getElementById("tabbrowser-tabbox");
+  function addressInset(rail){
+    if(!address || !viewport || !rail?.hasAttribute("sidebar-launcher-expanded") ||
+       rail.hasAttribute("sidebar-positionend"))return "0px";
+    const side=rail.getBoxQuads({relativeTo:document.body})[0];
+    const slot=address.getBoxQuads({relativeTo:document.body})[0];
+    if(!side || !slot)return "0px";
+    const page=getComputedStyle(viewport);
+    const tangent=side.p2.x+parseFloat(page.marginLeft)+parseFloat(page.borderTopLeftRadius);
+    return Math.max(0,Math.min(tangent,slot.p2.x-210)-slot.p1.x).toFixed(2)+"px";
+  }
   if(nav && address && viewport && !document.documentElement.matches("[popup-window],[privatebrowsingmode]")){
     window.addEventListener("load",()=>{
       const rail=document.getElementById("sidebar-container");
       if(!rail)return;
       // Measure the slot outside the animated padding in unscaled body coordinates.
       // The rail's right edge already has its final position during a toggle.
+      let alignFrame;
+      function alignAddress(){
+        alignFrame=0;
+        if(document.body.hasAttribute("vela-window-sizing"))return;
+        const value=addressInset(rail);
+        if(address.style.getPropertyValue("--vela-url-start")!==value)
+          address.style.setProperty("--vela-url-start",value);
+      }
       const align=new ResizeObserver(()=>{
-        if(!rail.hasAttribute("sidebar-launcher-expanded") || rail.hasAttribute("sidebar-positionend"))return;
-        const side=rail.getBoxQuads({relativeTo:document.body})[0];
-        const slot=address.getBoxQuads({relativeTo:document.body})[0];
-        if(!side || !slot)return;
-        const page=getComputedStyle(viewport);
-        const tangent=side.p2.x+parseFloat(page.marginLeft)+parseFloat(page.borderTopLeftRadius);
-        const inset=Math.max(0,Math.min(tangent,slot.p2.x-210)-slot.p1.x);
-        address.style.setProperty("--vela-url-start",inset.toFixed(2)+"px");
+        // Padding can resize the observed address slot. Never change its
+        // dimensions from inside the delivery of a resize notification.
+        if(!alignFrame && !document.body.hasAttribute("vela-window-sizing"))
+          alignFrame=requestAnimationFrame(alignAddress);
       });
       for(const node of [rail,nav,address])align.observe(node,{box:"border-box"});
     },{once:true});
@@ -174,7 +188,7 @@
   }
   function followViewport(now){
     followFrame=0;
-    if(!ready() || resizing || window.windowState!==window.STATE_NORMAL ||
+    if(!ready() || resizing || document.body.hasAttribute("vela-window-sizing") || window.windowState!==window.STATE_NORMAL ||
        document.documentElement.matches("[inFullscreen],[inDOMFullscreen],[chromehidden],[popup-window]")){
       resetViewport();
       return;
@@ -529,6 +543,10 @@
       const notify=lib.declare("NotifyWinEvent",ctypes.winapi_abi,ctypes.void_t,
         ctypes.uint32_t,ctypes.uintptr_t,ctypes.int32_t,ctypes.int32_t);
       const hwnd=ctypes.uintptr_t(Number(handle));
+      const publish=screenTransition && lib.declare("SetPropW",ctypes.winapi_abi,
+        ctypes.int32_t,ctypes.uintptr_t,ctypes.char16_t.ptr,ctypes.uintptr_t);
+      const clear=screenTransition && lib.declare("RemovePropW",ctypes.winapi_abi,
+        ctypes.uintptr_t,ctypes.uintptr_t,ctypes.char16_t.ptr);
       let release;
       if(prepare){
         const prop="Vela.InitialInset";
@@ -538,32 +556,74 @@
           ctypes.uintptr_t,ctypes.char16_t.ptr);
         if(put(hwnd,prop,windowInset))release=()=>remove(hwnd,prop);
       }
-      let previous=-1;
+      let previous=-1,restoreAlpha;
       return {
+        fade(){
+          // Limit the layered style to this window and this transition.
+          // Leave windows with existing per-pixel transparency alone.
+          const index=-20,layered=0x80000;
+          const get=lib.declare("GetWindowLongW",ctypes.winapi_abi,
+            ctypes.int32_t,ctypes.uintptr_t,ctypes.int32_t);
+          const put=lib.declare("SetWindowLongW",ctypes.winapi_abi,
+            ctypes.int32_t,ctypes.uintptr_t,ctypes.int32_t,ctypes.int32_t);
+          const alpha=lib.declare("SetLayeredWindowAttributes",ctypes.winapi_abi,
+            ctypes.int32_t,ctypes.uintptr_t,ctypes.uint32_t,ctypes.uint8_t,ctypes.uint32_t);
+          const style=get(hwnd,index);
+          if(style & layered)return null;
+          put(hwnd,index,style|layered);
+          if(!(get(hwnd,index)&layered))return null;
+          restoreAlpha=()=>{
+            alpha(hwnd,0,255,2);
+            put(hwnd,index,get(hwnd,index)&~layered);
+            restoreAlpha=null;
+          };
+          if(!alpha(hwnd,0,255,2)){restoreAlpha();return null;}
+          return value=>alpha(hwnd,0,Math.round(255*value),2);
+        },
         // The native frame keeps the old visible region in screen space
-        // until playback starts. Measure in device pixels, then use ratios
-        // so the transform also works on scaled and left-hand monitors.
-        pose(){
+        // until playback starts. sizemodechange can precede WM_SIZE, so
+        // measure against the target monitor even on that first frame.
+        pose(previous){
           const rect=ctypes.int32_t.array(4);
           const read=(name,out)=>lib.declare(name,ctypes.winapi_abi,ctypes.int32_t,
             ctypes.uintptr_t,ctypes.int32_t.ptr)(hwnd,out.addressOfElement(0));
-          const clip=rect(),outer=rect(),client=rect(),origin=rect();
-          if(!read("GetWindowRgnBox",clip) || !read("GetWindowRect",outer) ||
-             !read("GetClientRect",client) || !read("ClientToScreen",origin))return null;
-          const w=client[2],h=client[3];
-          if(w<100 || h<100)return null;
-          const x=outer[0]-origin[0],y=outer[1]-origin[1];
-          const left=Math.max(0,clip[0]+x),top=Math.max(0,clip[1]+y);
-          const right=Math.min(w,clip[2]+x),bottom=Math.min(h,clip[3]+y);
-          if(right-left<64 || bottom-top<64)return null;
-          return {x:left/w,y:top/h,w:(right-left)/w,h:(bottom-top)/h};
+          if(!previous){
+            const clip=rect(),outer=rect();
+            if(!read("GetWindowRgnBox",clip) || !read("GetWindowRect",outer))return null;
+            previous=[outer[0]+clip[0],outer[1]+clip[1],outer[0]+clip[2],outer[1]+clip[3]];
+          }
+          const monitor=lib.declare("MonitorFromWindow",ctypes.winapi_abi,ctypes.uintptr_t,
+            ctypes.uintptr_t,ctypes.uint32_t)(hwnd,2);
+          const info=ctypes.int32_t.array(10)();
+          info[0]=40;
+          if(!lib.declare("GetMonitorInfoW",ctypes.winapi_abi,ctypes.int32_t,
+            ctypes.uintptr_t,ctypes.int32_t.ptr)(monitor,info.addressOfElement(0)))return null;
+          const i=window.windowState===window.STATE_FULLSCREEN?1:5;
+          // The native mask hides the first non-client row. The layout
+          // itself still spans the entire client height.
+          const left=Math.max(0,previous[0]-info[i]),top=Math.max(0,previous[1]-info[i+1]-1);
+          const right=Math.max(0,info[i+2]-previous[2]),bottom=Math.max(0,info[i+3]-previous[3]);
+          const width=info[i+2]-info[i]-left-right,height=info[i+3]-info[i+1]-top-bottom;
+          if(width<64 || height<64)return null;
+          return {x:left/(left+right||1),y:top/(top+bottom||1),
+            width:width/devicePixelRatio,height:height/devicePixelRatio,previous};
         },
         release(){release?.();release=null;},
         set(value,force=false){
-          if(force || value!==previous)notify(0x01A7,hwnd,0,value);
+          if(force || value!==previous){
+            // The launcher can fall behind if the window thread was busy.
+            // One pending notification now carries the latest geometry.
+            if(publish)publish(hwnd,"Vela.FrameSample",value+1);
+            notify(0x01A7,hwnd,0,value);
+          }
           previous=value;
         },
-        dispose(){this.release();lib.close();}
+        dispose(){
+          restoreAlpha?.();
+          if(clear)clear(hwnd,"Vela.FrameSample");
+          this.release();
+          lib.close();
+        }
       };
     }catch(error){
       lib?.close();
@@ -585,11 +645,28 @@
       const declare=(name,type)=>lib.declare(name,c.winapi_abi,type,c.uintptr_t);
       const attach=declare("Attach",c.int32_t), requested=declare("Requested",c.int32_t);
       const commit=declare("Commit",c.void_t), detach=declare("Detach",c.void_t);
+      const hold=declare("HoldPaint",c.void_t), release=declare("ReleasePaint",c.void_t);
+      const takeRestore=declare("TakeRestore",c.int32_t);
       if(!attach(hwnd)){lib.close();return null;}
+      let handoff;
+      function afterPaint(){
+        cancelAnimationFrame(handoff);
+        handoff=requestAnimationFrame(()=>{
+          handoff=requestAnimationFrame(()=>release(hwnd));
+        });
+      }
       return {
+        afterPaint,
+        takeRestore:()=>takeRestore(hwnd),
+        handoff(action){
+          release(hwnd);
+          hold(hwnd);
+          try{action();}
+          finally{afterPaint();}
+        },
         requested:()=>requested(hwnd),
         commit:()=>commit(hwnd),
-        dispose(){detach(hwnd);lib.close();}
+        dispose(){cancelAnimationFrame(handoff);detach(hwnd);lib.close();}
       };
     }catch(error){
       lib?.close();
@@ -629,21 +706,141 @@
     }
     let current,closing=false;
     const system=systemMinimize();
+    const changeBounds=action=>system?system.handoff(action):action();
     let minimized=window.windowState===window.STATE_MINIMIZED;
     let lastMode=window.windowState;
     let hasNormalBounds=lastMode===window.STATE_NORMAL;
-    let normalPose;
-    // FLIP the live document from the old rectangle to the new client area.
-    // Use the animation's eased time for both content and native corners.
-    const screenKey=(t,box)=>{
-      const {x,y,w,h}=box ?? {x:.045,y:.045,w:.91,h:.91};
-      // When the two aspect ratios differ a lot, crop the excess inside
-      // the rounded frame instead of stretching text and icons.
-      const width=Math.max(w,h*.8),height=Math.max(h,w*.8);
-      const left=x+(w-width)/2;
-      return {transformOrigin:"0 0",transform:
-        `translate(${100*left*t}%, ${100*y*t}%) scale(${1-(1-width)*t}, ${1-(1-height)*t})`};
-    };
+    let normalPose,prepared,maximizeFrame,normalToolbar;
+    // Gecko chooses button density and flexible spacers from the native
+    // viewport. Remember their actual sizes before that breakpoint changes.
+    function measureToolbar(){
+      if(window.windowState!==window.STATE_NORMAL || !nav ||
+         document.body.hasAttribute("vela-window-sizing"))return;
+      const style=getComputedStyle(nav);
+      normalToolbar={
+        inner:style.getPropertyValue("--toolbarbutton-padding-inner"),
+        outer:style.getPropertyValue("--toolbarbutton-padding-outer"),
+        address:addressInset(rail),
+        springs:Array.from(nav.querySelectorAll("toolbarspring:not(#vertical-spacer)"),
+          node=>[node,node.clientWidth])
+      };
+    }
+    if(nav){
+      const observer=new ResizeObserver(measureToolbar);
+      observer.observe(nav);
+      if(address)observer.observe(address);
+      window.addEventListener("unload",()=>observer.disconnect(),{once:true});
+    }
+    // Material 3 Expressive spatial tokens. Solve the unit-mass spring
+    // analytically so its response is independent of the refresh rate.
+    function spatialSpring(stiffness,damping){
+      const omega=Math.sqrt(stiffness)/1000;
+      const decay=damping*omega,frequency=omega*Math.sqrt(1-damping*damping);
+      return {
+        crossing:n=>(Math.acos(-damping)+n*Math.PI)/frequency,
+        at:ms=>ms<=0?0:1-Math.exp(-decay*ms)*
+          (Math.cos(frequency*ms)+decay/frequency*Math.sin(frequency*ms))
+      };
+    }
+    // Reverse the close curve for the reveal. Its initial velocity is high,
+    // so ramp the clock up from rest before letting the curve take over.
+    const windowExit="cubic-bezier(.3,0,.8,.15)";
+    const windowDuration=204;
+    function revealProgress(ms){
+      if(ms>=windowDuration)return 1;
+      const ramp=44;
+      const time=ms<ramp ? ms*ms/(2*ramp) : ms-ramp/2;
+      const x=1-time/(windowDuration-ramp/2);
+      // Sample windowExit backwards without asking Gecko for computed
+      // timing after each seek. Invert x(t) with Newton's method.
+      let t=x;
+      for(let i=0;i<5;i++)
+        t-=(t*(.9+t*(.6-.5*t))-x)/(.9+t*(1.2-1.5*t));
+      return 1-t*t*(.45+.55*t);
+    }
+    function revealOpacity(ms,initial){
+      const smooth=t=>t*t*(3-2*t);
+      if(ms<14)return initial;
+      if(ms<56)return initial*(1-smooth((ms-14)/42));
+      if(ms<74)return 0;
+      return smooth(Math.min(1,(ms-74)/(windowDuration-74)));
+    }
+    const chromeSpring=spatialSpring(800,.6);
+    // The outer edge stops at the work area. Inset controls can travel
+    // past their resting position once and settle as the frame arrives.
+    const chromeDelay=14;
+    const chromeRate=chromeSpring.crossing(1)/(windowDuration-chromeDelay);
+    // Keep changing variables off the document root. Inheriting a new
+    // value through all the tabs and menus every refresh is expensive.
+    const rail=document.getElementById("sidebar-container");
+    const deck=document.getElementById("tabbrowser-tabpanels");
+    function pinPage(){
+      if(!viewport || !deck)return;
+      slots.get(deck)?.get("window-page")?.cancel();
+      // Measure before insetting the chrome. Windows may still be about
+      // to send WM_SIZE, so store the space occupied by the toolbars, not
+      // the current pixel size of the document.
+      const box=viewport.getBoundingClientRect();
+      if(!box.width || !box.height)return;
+      // Interpolate the two endpoints without measuring the moving
+      // address slot or forcing Gecko to flush layout on every frame.
+      if(address && normalToolbar){
+        address.style.setProperty("--vela-url-full",addressInset(rail));
+        address.style.setProperty("--vela-url-normal",normalToolbar.address);
+      }
+      deck.style.setProperty("--vela-page-width",(innerWidth-box.width)+"px");
+      deck.style.setProperty("--vela-page-height",(innerHeight-box.height)+"px");
+      deck.setAttribute("vela-fixed-page","");
+    }
+    function layoutProgress(t,shape){
+      nav?.style.setProperty("--vela-normal",shape);
+      viewport?.style.setProperty("--vela-normal",t);
+      rail?.style.setProperty("--vela-bottom-gap",38*t+"px");
+    }
+    function screenKey(t){
+      const {x=0,y=0,width=innerWidth,height=innerHeight}=normalPose ?? {};
+      // Zero inset while the client is still small. Divide the new space
+      // between the two sides according to the original screen position.
+      const inset=(size,share)=>`max(0px, (100% - ${size}px) * ${share*t})`;
+      return {left:inset(width,x),right:inset(width,1-x),
+        top:inset(height,y),bottom:inset(height,1-y)};
+    }
+    function prepareLayout(t,shape,returning=false){
+      const body=document.body;
+      const width=normalPose?.width ?? innerWidth;
+      body.style.setProperty("--vela-nav-delta",Math.min(46,Math.max(32,width*.038))-10+"px");
+      layoutProgress(t,shape);
+      body.style.setProperty("--vela-new-spring",returning?"16px":"0px");
+      if(normalToolbar){
+        body.style.setProperty("--vela-inner",normalToolbar.inner);
+        body.style.setProperty("--vela-outer",normalToolbar.outer);
+        for(const [node,width] of normalToolbar.springs)
+          node.style.setProperty("--vela-spring",width+"px");
+      }
+      body.setAttribute("vela-window-sizing","");
+    }
+    function releaseLayout(){
+      const body=document.body;
+      if(address){
+        const name=window.windowState===window.STATE_NORMAL?"--vela-url-normal":"--vela-url-full";
+        const inset=address.style.getPropertyValue(name);
+        if(inset)address.style.setProperty("--vela-url-start",inset);
+        address.style.removeProperty("--vela-url-normal");
+        address.style.removeProperty("--vela-url-full");
+      }
+      body.removeAttribute("vela-window-sizing");
+      deck?.removeAttribute("vela-fixed-page");
+      deck?.style.removeProperty("--vela-page-width");
+      deck?.style.removeProperty("--vela-page-height");
+      nav?.style.removeProperty("--vela-normal");
+      viewport?.style.removeProperty("--vela-normal");
+      rail?.style.removeProperty("--vela-bottom-gap");
+      body.style.removeProperty("--vela-new-spring");
+      body.style.removeProperty("--vela-nav-delta");
+      body.style.removeProperty("--vela-inner");
+      body.style.removeProperty("--vela-outer");
+      for(const [node] of normalToolbar?.springs ?? [])node.style.removeProperty("--vela-spring");
+    }
     const allowed=(preparing=false)=>ready(preparing) && !Services.startup.shuttingDown &&
       window.windowState!==window.STATE_MINIMIZED &&
       !document.documentElement.matches("[inDOMFullscreen],[inFullscreen],[window-modal-open]");
@@ -657,32 +854,68 @@
       const dim=expand ? 1 : screen ? .94 : .14;
       const fromOpacity=current?.opacity() ?? (exit?1:dim);
       const remaining=expand ? current?.remaining?.() ?? (exit?0:1) : 0;
+      const oldShape=current?.shape?.() ?? remaining;
       current?.cancel(expand || (!screen && !current.screen));
-      const duration=screen ? (exit?235:expand?315:215) : fold?(exit?165:260):(exit?180:300);
+      const duration=expand?windowDuration:screen?215:fold?(exit?165:260):(exit?180:300);
       const frame=visual ? initialFrame || frameBridge(false,expand) : null;
       initialFrame=null;
       const key=(value,opacity)=>({transform:"scale("+(1-2*value/10000)+")",opacity});
       const end=exit?inset:0, endOpacity=exit ? dim : 1;
-      if(expand && !exit)normalPose=frame?.pose();
-      const screenFrames=()=>[screenKey(remaining,normalPose),screenKey(exit?1:0,normalPose)];
+      if(expand){
+        if(!exit)normalPose=frame?.pose(prepared?.previous);
+        prepared=null;
+        resetViewport();
+        pinPage();
+        prepareLayout(remaining,oldShape,exit);
+      }
+      const screenFrames=()=>[screenKey(remaining),screenKey(exit?1:0)];
       const frames=expand?screenFrames():[key(from,fromOpacity),key(end,endOpacity)];
       const animation=document.body.animate(visual?frames:[],{
-        duration,easing:screen?standard:exit?"cubic-bezier(.3,0,.8,.15)":fold?decel:"cubic-bezier(.24,0,.2,1)",
+        duration,easing:expand?"linear":screen?standard:exit?windowExit:fold?decel:"cubic-bezier(.24,0,.2,1)",
         fill:"both",id:"vela-window-"+kind
       });
       active.add(animation);
-      let raf,timeout,finished=false;
-      const progress=()=>animation.effect.getComputedTiming().progress??0;
+      let raf,timeout,finished=false,lastTick,step,elapsed=0,position=0;
+      const progress=()=>expand?position:animation.effect.getComputedTiming().progress??0;
       const amount=()=>from+(end-from)*progress();
-      const opacity=()=>fromOpacity+(endOpacity-fromOpacity)*progress();
       const fraction=()=>remaining+((exit?1:0)-remaining)*progress();
+      const opacity=()=>expand && !exit?revealOpacity(elapsed,fromOpacity):fromOpacity+(endOpacity-fromOpacity)*progress();
+      const fading=visual && expand && (!exit || fromOpacity<1);
+      let fade;
+      function applyOpacity(){
+        if(!fading)return;
+        const value=opacity();
+        if(!fade || !fade(value))
+          document.body.style.setProperty("--vela-reveal-opacity",value);
+      }
+      const shape=()=>oldShape+((exit?1:0)-oldShape)*
+        chromeSpring.at((Math.min(duration,elapsed)-chromeDelay)*chromeRate);
       const signal=()=>{
         if(!expand)return Math.max(0,Math.round(amount()));
         const value=Math.round(10000*fraction());
         return value ? 1000+value : 0;
       };
       function sync(){
+        if(expand){
+          // On high-refresh displays Gecko may alternate between one and
+          // two vblanks. Filter the actual interval rather than catching up
+          // in one large step after a missed paint.
+          const now=performance.now();
+          if(lastTick!=null){
+            const dt=Math.max(1,now-lastTick);
+            // A cold first paint is a stall, not a slower refresh rate.
+            if(step==null)step=Math.min(dt,8);
+            else if(dt<48)step+=.2*(Math.min(dt,step*2,32)-step);
+            elapsed+=step;
+          }
+          lastTick=now;
+          position=revealProgress(elapsed);
+          animation.currentTime=position*duration;
+          layoutProgress(fraction(),shape());
+          applyOpacity();
+        }
         frame?.set(signal());
+        if(expand && elapsed>=duration){finish();return;}
         // Use the Material exit curve in perceptual rather than linear gain.
         if(audio)audio((1-progress())**4);
         raf=requestAnimationFrame(sync);
@@ -697,6 +930,10 @@
           audio?.(null);
         }
         frame?.dispose();
+        if(expand){
+          document.body.style.removeProperty("--vela-reveal-opacity");
+          releaseLayout();
+        }
         active.delete(animation);
         animation.cancel();
       }
@@ -714,10 +951,14 @@
           // bounds. An in-flight region update can undo a synchronous restore.
           const restore=()=>{
             if(current?.cancel!==cancel)return;
-            // The restored client already has its final size and origin.
-            // Drop the transform before Gecko lays it out a second time.
-            animation.cancel();
-            try{if(window.windowState===window.STATE_MAXIMIZED)window.restore();}
+            try{
+              if(window.windowState===window.STATE_MAXIMIZED){
+                changeBounds(()=>window.restore());
+                // Continue from the opacity at the end of the clip while
+                // the restored document presents its first narrow frame.
+                motion(deck,"window-page",[{opacity:.82},{opacity:1}],90,decel);
+              }
+            }
             finally{cancel();}
           };
           raf=requestAnimationFrame(restore);
@@ -735,8 +976,27 @@
         timeout=setTimeout(()=>{if(!Services.startup.shuttingDown)cancel();},240);
         complete();
       }
-      current={kind,screen,amount,opacity,cancel,remaining:expand?fraction:null};
-      if(exit){
+      current={kind,screen,amount,opacity,cancel,remaining:expand?fraction:null,shape:expand?shape:null};
+      if(expand){
+        animation.pause();
+        animation.currentTime=0;
+        frame?.set(signal());
+        // Occluded windows can stop receiving animation frames. Never
+        // leave a hidden window waiting for another refresh to recover.
+        timeout=setTimeout(finish,450);
+        if(fading){
+          fade=frame?.fade();
+          applyOpacity();
+        }
+        raf=requestAnimationFrame(()=>{
+          if(!exit){
+            normalPose=frame?.pose(normalPose?.previous) ?? normalPose;
+            prepareLayout(remaining,oldShape);
+            animation.effect.setKeyframes(screenFrames());
+          }
+          sync();
+        });
+      }else if(exit){
         if(frame || audio)sync();
         timeout=setTimeout(finish,duration+120);
       }else{
@@ -748,17 +1008,11 @@
         timeout=setTimeout(()=>cancel(),900);
         const start=()=>{
           frame?.set(signal(),true);
-          if(expand){
-            // Gecko may publish sizemodechange before the final DPI and
-            // client margins are available. Correct the paused keyframe.
-            normalPose=frame?.pose() ?? normalPose;
-            animation.effect.setKeyframes(screenFrames());
-          }
           frame?.release();
           animation.play();
           if(frame)sync();
         };
-        raf=requestAnimationFrame(expand?start:()=>{
+        raf=requestAnimationFrame(()=>{
           frame?.set(signal(),true);
           raf=requestAnimationFrame(start);
         });
@@ -776,7 +1030,12 @@
       const mode=window.windowState, previous=lastMode;
       if(mode===previous)return;
       lastMode=mode;
-      if(mode===window.STATE_NORMAL)hasNormalBounds=true;
+      if(mode===window.STATE_NORMAL){
+        hasNormalBounds=true;
+        // The last animated frame can already have the restored dimensions,
+        // so ResizeObserver alone may never see the normal density again.
+        requestAnimationFrame(measureToolbar);
+      }
       if(mode===window.STATE_MINIMIZED){
         minimized=true;
         if(!closing)current?.cancel();
@@ -791,6 +1050,7 @@
         return;
       }
       if(current?.kind==="unmaximize"){current.cancel();return;}
+      if(previous===window.STATE_NORMAL)system?.afterPaint();
       if(mode===window.STATE_NORMAL)play("contract");
       else if(mode===window.STATE_MAXIMIZED || mode===window.STATE_FULLSCREEN)
         play(previous===window.STATE_NORMAL?"expand":"fullscreen");
@@ -800,7 +1060,15 @@
     // Do not call into JS from a Win32 callback. Consume pending requests
     // on the regular chrome event loop, including requests from the taskbar.
     const poll=system && setInterval(()=>{
-      if(minimized || closing || current?.kind==="minimize" || !system.requested())return;
+      if(minimized || closing || current?.kind==="minimize")return;
+      if(system.takeRestore() && window.windowState===window.STATE_MAXIMIZED){
+        if(current?.kind==="unmaximize")return;
+        if(!normalPose || !allowed()){window.restore();return;}
+        try{play("unmaximize");}
+        catch(error){current?.cancel();window.restore();}
+        return;
+      }
+      if(!system.requested())return;
       if(!allowed()){system.commit();return;}
       try{play("minimize");}
       catch(error){current?.cancel();system.commit();}
@@ -829,6 +1097,26 @@
     window.addEventListener("command",event=>{
       if(!event.isTrusted || event.defaultPrevented)return;
       const id=event.target.id;
+      if(id==="cmd_maximizeWindow" && window.windowState===window.STATE_NORMAL && allowed()){
+        // Move the HWND at the start of a paint cycle. A busy command
+        // handler must not leave the old surface at the new origin.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if(!maximizeFrame)maximizeFrame=requestAnimationFrame(()=>{
+          maximizeFrame=0;
+          if(closing || window.windowState!==window.STATE_NORMAL)return;
+          measureToolbar();
+          const bridge=frameBridge();
+          try{
+            prepared=bridge?.pose();
+            changeBounds(()=>window.maximize());
+          }finally{
+            prepared=null;
+            bridge?.dispose();
+          }
+        });
+        return;
+      }
       if(id==="cmd_restoreWindow" && hasNormalBounds && window.windowState===window.STATE_MAXIMIZED && !closing && allowed()){
         if(current?.kind!=="unmaximize"){
           try{play("unmaximize");}

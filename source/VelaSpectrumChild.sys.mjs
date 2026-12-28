@@ -95,13 +95,31 @@ export class VelaSpectrumChild extends JSWindowActorChild {
       Math.min(this.data.length, Math.round(hz * this.analyser.fftSize / this.context.sampleRate)));
   }
 
+  // Use only the actual play button belonging to a matching track.
+  // Never click the title, a row, a playlist or a link.
+  startTrack(path) {
+    const doc = this.document;
+    for (const link of doc.querySelectorAll(
+      "a.soundTitle__title[href],a.trackItem__trackTitle[href],a.playableTile__mainHeading[href],a.soundList__itemTitle[href]")) {
+      if (link.pathname !== path || link.origin !== doc.location.origin) continue;
+      const row = link.closest(".trackItem,.sound,.playableTile,.soundList__item");
+      const play = row?.querySelector("button.playButton,button.sc-button-play,button.trackItem__playButton");
+      if (!play || play.disabled || play.form || play.closest("a") || play.classList.contains("playing")) continue;
+      play.click();
+      return true;
+    }
+    return false;
+  }
+
   // Only a top-level SoundCloud tab selected for a room can be queried.
   // Never send media URLs, query strings, account data or audio samples.
   roomPlayer(command) {
     const doc = this.document;
     if (this.browsingContext.parent || !/^https:\/\/(www\.)?soundcloud\.com$/.test(doc.location.origin)) return null;
     const link = doc.querySelector(".playbackSoundBadge__titleLink, .playbackSoundBadge__title a[href]");
-    const path = link ? link.pathname : doc.location.pathname;
+    // The address bar describes the viewed page, not necessarily the song
+    // playing in the persistent footer (likes, search and playlists).
+    const path = link?.pathname;
     const candidates = [this.last?.deref(),this.media,
       ...(this.detached || []).map(ref => ref.deref()),...doc.querySelectorAll("audio")];
     const available = candidates.filter(el => el?.ownerDocument === doc && !el.mediaKeys &&
@@ -110,16 +128,9 @@ export class VelaSpectrumChild extends JSWindowActorChild {
       (available.includes(this.roomAudio?.deref()) ? this.roomAudio.deref() : available[0]);
     if (player) this.roomAudio = new WeakRef(player);
     if (command) {
-      if (!player || command.path !== path) {
-        // A newly opened permalink can still show the last paused item in
-        // SoundCloud's footer. Start the page track, never that stale item.
-        if (command.startPage && command.play === true && doc.location.pathname === command.path &&
-            (!player || player.paused)) {
-          const button = doc.querySelector("button.playButton:not(.playing),.soundTitle button.sc-button-play:not(.playing)");
-          button?.click();
-        }
-        return false;
-      }
+      if (command.start && (!player || path !== command.path))
+        return command.play === true && this.startTrack(command.path);
+      if (!player || command.path !== path) return false;
       if (Number.isFinite(command.time) && command.time >= 0 && command.time <= player.duration)
         player.currentTime = command.time;
       if (typeof command.play === "boolean" && player.paused === command.play) {
@@ -130,7 +141,7 @@ export class VelaSpectrumChild extends JSWindowActorChild {
       }
       return true;
     }
-    if (!player) return null;
+    if (!player || !path) return null;
     return {path,title:(link?.title || link?.textContent || "").trim().slice(0,120),
       time:player.currentTime,duration:player.duration,playing:!player.paused && !player.ended};
   }

@@ -51,7 +51,8 @@ def generate(core):
         files[CONTENT+'vela/'+asset]=(SRC/asset).read_bytes()
     files['modules/VelaUpdate.sys.mjs']=(SRC/'VelaUpdate.sys.mjs').read_bytes()
     for actor in ('VelaScrollChild.sys.mjs','VelaScrollParent.sys.mjs',
-                  'VelaSpectrumChild.sys.mjs','VelaSpectrumParent.sys.mjs'):
+                  'VelaSpectrumChild.sys.mjs','VelaSpectrumParent.sys.mjs',
+                  'RoomAudio.sys.mjs','RoomAudioChild.sys.mjs'):
         files['actors/'+actor]=(SRC/actor).read_bytes()
     for n in (16,32,48,64,128): files[BRANDING+f'icon{n}.png']=png(n)
     files[BRANDING+'about-logo.svg']=svg.encode()

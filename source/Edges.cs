@@ -46,11 +46,23 @@ sealed class Edges : IDisposable {
         [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr dc,int[] info,uint usage,out IntPtr pixels,IntPtr section,uint offset);
         [DllImport("user32.dll",SetLastError=true)] static extern bool UpdateLayeredWindow(IntPtr h,IntPtr dest,ref XY pos,ref XY size,IntPtr src,ref XY origin,uint color,ref Blend blend,uint flags);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr order,int x,int y,int width,int height,uint flags);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [StructLayout(LayoutKind.Sequential)] struct Bounds {public int left,top,right,bottom;}
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Bounds rect);
         [DllImport("user32.dll")] static extern IntPtr BeginDeferWindowPos(int count);
         [DllImport("user32.dll")] static extern IntPtr DeferWindowPos(IntPtr batch,IntPtr h,IntPtr order,int x,int y,int w,int height,uint flags);
         [DllImport("user32.dll")] static extern bool EndDeferWindowPos(IntPtr batch);
         int px=int.MinValue,py=int.MinValue,radius;
-        public Arc(IntPtr parent,int r,int corner,int x,int y) {
+        byte opacity;
+        // An owned popup can be hidden or moved independently of Gecko.
+        // Check the actual surface before reusing its cached coordinates.
+        public bool IsAligned() {
+            Bounds bounds;
+            return Handle!=IntPtr.Zero && IsWindowVisible(Handle) && GetWindowRect(Handle,out bounds)
+                && bounds.left==px && bounds.top==py
+                && bounds.right-px==radius && bounds.bottom-py==radius;
+        }
+        public Arc(IntPtr parent,int r,int corner,int x,int y,byte alpha) {
             var cp=new CreateParams {
                 Parent=parent,ClassName=null,Caption="",
                 Style=unchecked((int)0x88000000), // popup, disabled
@@ -58,33 +70,51 @@ sealed class Edges : IDisposable {
                 X=x,Y=y,Width=r,Height=r
             };
             CreateHandle(cp);
-            Draw(r,corner,x,y);
+            Draw(r,corner,x,y,alpha);
         }
-        public void Draw(int r,int corner,int x,int y) {
-            if(radius==r){MoveTo(x,y);return;}
+        public void Draw(int r,int corner,int x,int y,byte alpha) {
+            if(radius==r && opacity==alpha){MoveTo(x,y);return;}
             var info=new int[11];
             info[0]=40;info[1]=r;info[2]=-r;info[3]=(32<<16)|1;
-            var raw=new int[r*r];
-            for(int j=0;j<r;j++)for(int i=0;i<r;i++){
-                int a=Opacity(i,j,r);
-                if(a==0)continue;
-                int col=(corner&1)==0?i:r-1-i,row=(corner&2)==0?j:r-1-j;
-                raw[row*r+col]=(a<<24)|(((20*a+127)/255)<<16)|(((19*a+127)/255)<<8)|((23*a+127)/255);
-            }
+            var raw=CornerPixels(r,corner);
             IntPtr dc=CreateCompatibleDC(IntPtr.Zero),bits;
             IntPtr bitmap=CreateDIBSection(dc,info,0,out bits,IntPtr.Zero,0);
             if(bitmap==IntPtr.Zero){DeleteDC(dc);Dispose();return;}
             IntPtr old=SelectObject(dc,bitmap);
             try {
-                Marshal.Copy(raw,0,bits,raw.Length);
+                Marshal.Copy(raw,0,bits,r*r);
                 var pos=new XY(x,y);var size=new XY(r,r);var origin=new XY(0,0);
-                var blend=new Blend{alpha=255,format=1};
+                var blend=new Blend{alpha=alpha,format=1};
                 if(!UpdateLayeredWindow(Handle,IntPtr.Zero,ref pos,ref size,dc,ref origin,0,ref blend,2)){
                     Dispose();return;
                 }
+                // UpdateLayeredWindow already applied the new position. Only
+                // the first frame needs SWP_SHOWWINDOW.
+                if(radius==0)MoveTo(x,y);
+                else {px=x;py=y;}
                 radius=r;
-                MoveTo(x,y);
+                opacity=alpha;
             } finally {SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);}
+        }
+        // All four arcs have the same coverage. Rasterize the shared edge
+        // once per radius and reuse the buffers across animation frames.
+        [ThreadStatic] static int[][] pixels;
+        [ThreadStatic] static int pixelRadius;
+        static int[] CornerPixels(int r,int corner) {
+            if(pixelRadius==r)return pixels[corner];
+            int count=r*r;
+            if(pixels==null || pixels[0].Length<count)
+                pixels=new[]{new int[count],new int[count],new int[count],new int[count]};
+            else foreach(var image in pixels)Array.Clear(image,0,count);
+            for(int j=0;j<r;j++)for(int i=0;i<r;i++){
+                int a=Opacity(i,j,r);
+                if(a==0)continue;
+                int color=(a<<24)|(((20*a+127)/255)<<16)|(((19*a+127)/255)<<8)|((23*a+127)/255);
+                int index=j*r+i,mirror=j*r+r-1-i;
+                pixels[0][index]=pixels[1][mirror]=pixels[2][count-1-mirror]=pixels[3][count-1-index]=color;
+            }
+            pixelRadius=r;
+            return pixels[corner];
         }
         public void MoveTo(int x,int y) {
             if(Handle==IntPtr.Zero || (px==x&&py==y))return;
@@ -92,11 +122,11 @@ sealed class Edges : IDisposable {
         }
         // Move all four alpha surfaces in one transaction. Repaint their
         // bitmaps only when the radius changes, e.g. on very small windows.
-        public static bool MoveTogether(Arc[] arcs,int x,int y,int right,int bottom,int r) {
+        public static bool MoveTogether(Arc[] arcs,int x,int y,int right,int bottom,int r,byte alpha) {
             int count=0;
             for(int i=0;i<4;i++) {
                 var a=arcs[i];
-                if(a==null || a.Handle==IntPtr.Zero || a.radius!=r)return false;
+                if(a==null || a.Handle==IntPtr.Zero || a.radius!=r || a.opacity!=alpha)return false;
                 if(a.px!=((i&1)==0?x:right-r) || a.py!=((i&2)==0?y:bottom-r))count++;
             }
             if(count==0)return true;
@@ -489,6 +519,16 @@ sealed class Edges : IDisposable {
         SyncArcs(h,arcLeft+dx,arcTop+dy,arcRight+dx,arcBottom+dy,arcRadius);
     }
     public void Sync(IntPtr h,int x,int y,int right,int bottom,int r,int dpi,bool animating) {
+        // The stationary corner can keep the same coordinates through a
+        // resize. Repair just that layer on the regular settled frame pass.
+        if(!animating) {
+            for(int i=0;i<surfaces.Length;i++){
+                var arc=surfaces[i];
+                if(arc==null || arc.IsAligned())continue;
+                arc.Dispose();
+                surfaces[i]=null;
+            }
+        }
         if(border!=null && (animating || gripRadius!=r || gripDpi!=dpi || !border.Place(x,y,right-x,bottom-y))){
             border.Dispose();border=null;
         }
@@ -496,16 +536,23 @@ sealed class Edges : IDisposable {
             gripRadius=r;gripDpi=dpi;
             border=new ResizeBorder(h,x,y,right-x,bottom-y,r,dpi,this,finish);
         }
-        SyncArcs(h,x,y,right,bottom,r);
+        // The anti-aliased contour lives in four owned windows. Windows
+        // does not propagate the owner's fade to those surfaces.
+        byte alpha;
+        uint flags;
+        if(!animating || !GetLayeredWindowAttributes(h,IntPtr.Zero,out alpha,out flags) || (flags&2)==0)
+            alpha=255;
+        SyncArcs(h,x,y,right,bottom,r,alpha);
     }
-    void SyncArcs(IntPtr h,int x,int y,int right,int bottom,int r) {
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr h,IntPtr key,out byte alpha,out uint flags);
+    void SyncArcs(IntPtr h,int x,int y,int right,int bottom,int r,byte alpha=255) {
         arcLeft=x;arcTop=y;arcRight=right;arcBottom=bottom;arcRadius=r;
-        if(Arc.MoveTogether(surfaces,x,y,right,bottom,r))return;
+        if(Arc.MoveTogether(surfaces,x,y,right,bottom,r,alpha))return;
         for(int i=0;i<4;i++){
             int left=(i&1)==0?x:right-r,top=(i&2)==0?y:bottom-r;
             var arc=surfaces[i];
-            if(arc==null || arc.Handle==IntPtr.Zero)surfaces[i]=new Arc(h,r,i,left,top);
-            else arc.Draw(r,i,left,top);
+            if(arc==null || arc.Handle==IntPtr.Zero)surfaces[i]=new Arc(h,r,i,left,top,alpha);
+            else arc.Draw(r,i,left,top,alpha);
         }
     }
     public void Dispose(){
