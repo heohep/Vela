@@ -47,11 +47,10 @@
     width:22px;
     height:22px;
     border-radius:50%;
-    background:linear-gradient(140deg,#514364,#2b2636);
-    color:#ddc8ff;
+    background:#000;
     overflow:hidden;
   }
-  & .art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#201d25}
+  & .art {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   & .info {
     display:flex;
     flex-direction:column;
@@ -80,7 +79,7 @@
     box-shadow:inset 0 0 0 1px #d5bcff30;
     & .info {opacity:1}
     & .skip {max-width:25px;visibility:visible;opacity:1}
-    & .cover {border-radius:8px}
+    & .cover:not(:empty) {border-radius:8px}
   }
 }
 :root:is([popup-window],[customizing],[inDOMFullscreen],[chromehidden]) #vela-player {display:none}
@@ -96,7 +95,13 @@
   #vela-player {display:none}
 }
 @media (prefers-reduced-motion:no-preference) {
+  @keyframes vela-cover-in {
+    from {opacity:0;transform:scale(.84)}
+    to {opacity:1;transform:scale(1)}
+  }
   #vela-player {
+    & .art {animation:vela-cover-in 280ms cubic-bezier(.2,0,0,1)}
+    & .cover:empty {transition:none}
     min-width:0;
     transform-origin:right center;
     --expand:400ms var(--v-emphasized);

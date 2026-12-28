@@ -41,14 +41,8 @@ window.addEventListener("load", () => {
     item.tab.linkedBrowser.focus();
   });
   const cover = element(source,"span","cover");
-  glyph(cover,"M10 4v11a3.6 3.6 0 1 0 2 3.2V8h7V4z");
-  const art = element(cover,"img","art");
-  art.alt = "";
-  art.referrerPolicy = "no-referrer";
-  art.draggable = false;
-  art.hidden = true;
-  art.onload = () => { art.hidden = false; };
-  art.onerror = () => { art.hidden = true; };
+  cover.setAttribute("aria-hidden","true");
+  let art;
   const info = element(source,"span","info");
   const title = element(info,"span","track");
   const artist = element(info,"span","artist");
@@ -144,11 +138,22 @@ window.addEventListener("load", () => {
     }
     if (url === lastCover && (tab || null) === (current?.tab || null)) return;
     lastCover = url;
-    art.hidden = true;
-    art.removeAttribute("src");
+    // Each request owns its image. A late decode cannot replace a newer track.
+    art?.removeAttribute("src");
+    art = null;
+    cover.replaceChildren();
     if (!url) return;
-    art.setAttribute("triggeringprincipal", E10SUtils.serializePrincipal(principal));
-    art.src = url;
+    const image = art = element(null,"img","art");
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    image.draggable = false;
+    image.setAttribute("triggeringprincipal", E10SUtils.serializePrincipal(principal));
+    image.src = url;
+    image.decode().then(() => {
+      if (art === image && !window.closed) cover.append(image);
+    }, () => {
+      if (art === image) art = null;
+    });
   }
   let exit;
   function dismiss() {

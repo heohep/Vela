@@ -1,0 +1,62 @@
+<panelview id="PanelUI-vela-rooms">
+  <vbox class="panel-subview-body">
+    <div xmlns="http://www.w3.org/1999/xhtml" id="vela-rooms">
+      <section id="vr-home">
+        <div class="vr-art" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 72" fill="none" stroke="currentColor" stroke-linecap="round">
+            <g stroke-width="3">
+              <path opacity=".3" d="M5 34v4m8-8v12m8-18v24m8-18v12m8-8v4m166-4v4m8-8v12m8-18v24m8-18v12m8-8v4"/>
+              <path d="M109 31v10m7-16v22m8-18v14m7-12v10"/>
+            </g>
+            <circle cx="72" cy="36" r="27" fill="#47395d" stroke="none"/>
+            <circle cx="168" cy="36" r="27" fill="#d2bcff" stroke="none"/>
+            <g stroke-width="3.3">
+              <path d="M60 40v-6a12 12 0 0 1 24 0v6M61 38v5q0 3 4 3v-10q-4 0-4 2m22 0v5q0 3-4 3v-10q4 0 4 2"/>
+              <path stroke="#302441" d="M156 40v-6a12 12 0 0 1 24 0v6M157 38v5q0 3 4 3v-10q-4 0-4 2m22 0v5q0 3-4 3v-10q4 0 4 2"/>
+            </g>
+          </svg>
+        </div>
+        <strong>SoundCloud вдвоём</strong>
+        <div class="vr-mode" role="group" aria-label="Способ подключения">
+          <button id="vr-world" aria-pressed="true">Напрямую</button>
+          <button id="vr-relay" aria-pressed="false">Сервер</button>
+          <button id="vr-local" aria-pressed="false">По сети</button>
+        </div>
+        <button id="vr-create" class="vr-main">Создать комнату</button>
+        <button id="vr-join">Войти по приглашению</button>
+        <small id="vr-privacy"></small>
+      </section>
+      <section id="vr-pair" hidden="">
+        <strong id="vr-step"></strong>
+        <p id="vr-help"></p>
+        <button id="vr-copy" class="vr-main" hidden="">Скопировать приглашение</button>
+        <input id="vr-code" type="password" maxlength="2048" placeholder="Код" aria-label="Код" autocomplete="off" spellcheck="false" hidden=""/>
+        <button id="vr-accept" hidden="">Подключиться</button>
+        <button id="vr-cancel">Отмена</button>
+      </section>
+      <section id="vr-live" hidden="">
+        <div class="vr-line"><span id="vr-status" role="status"></span></div>
+        <div class="vr-deck">
+          <button id="vr-source"><strong id="vr-title" dir="auto"></strong><small id="vr-detail"></small></button>
+          <input type="range" min="0" max="1" step="0.1" id="vr-seek" aria-label="Позиция трека"/>
+          <div class="vr-controls">
+            <button id="vr-prev" aria-label="Предыдущий трек"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 5h2v14H5zM19 5v14L8 12z"/></svg></button>
+            <button id="vr-play" class="vr-main" aria-label="Воспроизвести"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
+            <button id="vr-next" aria-label="Следующий трек"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
+          </div>
+        </div>
+        <div class="vr-member"><span id="vr-self" dir="auto"></span><small>Вы</small></div>
+        <button class="vr-member" id="vr-peer" aria-expanded="false" aria-controls="vr-rights">
+          <span id="vr-other" dir="auto"></span><small id="vr-role"></small>
+        </button>
+        <div id="vr-rights" hidden="">
+          <label><input type="checkbox" id="vr-toggle"/>Запуск и пауза</label>
+          <label><input type="checkbox" id="vr-scrub"/>Перемотка</label>
+          <label><input type="checkbox" id="vr-skip"/>Смена трека</label>
+        </div>
+        <button id="vr-leave">Выйти</button>
+      </section>
+      <small id="vr-error" role="alert"></small>
+    </div>
+  </vbox>
+</panelview>

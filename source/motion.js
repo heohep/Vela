@@ -10,6 +10,26 @@
   const emphasized = "cubic-bezier(.2,0,.05,1)";
   const ready = () => !reduced.matches && !contrast.matches &&
     !document.hidden && !document.documentElement.hasAttribute("customizing");
+  // Use the address slot, not the floating suggestions panel, as the
+  // boundary. This also covers the drag space and gaps between buttons.
+  const nav=document.getElementById("nav-bar");
+  const address=document.getElementById("urlbar-container");
+  if(nav && address && !document.documentElement.matches("[popup-window],[privatebrowsingmode]")){
+    function clearZone(){nav.removeAttribute("vela-zone");}
+    function trackZone(event){
+      if(event.pointerType==="touch")return;
+      const {left,right}=address.getBoundingClientRect();
+      if(right<=left)return clearZone();
+      const start=left+parseFloat(getComputedStyle(address).paddingLeft);
+      const zone=event.clientX<start?"left":event.clientX>right?"right":"center";
+      if(nav.getAttribute("vela-zone")!==zone)nav.setAttribute("vela-zone",zone);
+    }
+    nav.addEventListener("pointerenter",trackZone);
+    nav.addEventListener("pointermove",trackZone,true);
+    nav.addEventListener("pointerleave",clearZone);
+    nav.addEventListener("pointercancel",clearZone);
+    window.addEventListener("blur",clearZone);
+  }
   function motion(el,key,frames,duration,easing=standard,delay=0) {
     if (!el || !el.isConnected || !ready()) return null;
     let group=slots.get(el);
@@ -27,6 +47,8 @@
   }
   function stop(){
     clearTyping();
+    cancelReload();
+    resetViewport();
     for(const a of active)a.cancel();
     for(const layer of inkLayers)layer.remove();
     inkLayers.clear();
@@ -117,10 +139,90 @@
   // Keep the tab grid at its final layout while the space it occupies changes
   // with the launcher snapshot. The web viewport receives real resize events.
   let resizeMotion, resizing;
+  // Ease the live page's width and height independently. Only the outer
+  // window drives this, so changing the tabbox can't feed back into itself.
+  const viewport=document.getElementById("tabbrowser-tabbox");
+  if(nav && address && viewport && !document.documentElement.matches("[popup-window],[privatebrowsingmode]")){
+    window.addEventListener("load",()=>{
+      const rail=document.getElementById("sidebar-container");
+      if(!rail)return;
+      // Measure the slot outside the animated padding in unscaled body coordinates.
+      // The rail's right edge already has its final position during a toggle.
+      const align=new ResizeObserver(()=>{
+        if(!rail.hasAttribute("sidebar-launcher-expanded") || rail.hasAttribute("sidebar-positionend"))return;
+        const side=rail.getBoxQuads({relativeTo:document.body})[0];
+        const slot=address.getBoxQuads({relativeTo:document.body})[0];
+        if(!side || !slot)return;
+        const page=getComputedStyle(viewport);
+        const tangent=side.p2.x+parseFloat(page.marginLeft)+parseFloat(page.borderTopLeftRadius);
+        const inset=Math.max(0,Math.min(tangent,slot.p2.x-210)-slot.p1.x);
+        address.style.setProperty("--vela-url-start",inset.toFixed(2)+"px");
+      });
+      for(const node of [rail,nav,address])align.observe(node,{box:"border-box"});
+    },{once:true});
+  }
+  let followFrame=0, lastSample=0, shownWidth=0, shownHeight=0;
+  let previousX,previousY,fixedRightUntil=0,fixedBottomUntil=0;
+  function resetViewport(){
+    cancelAnimationFrame(followFrame);
+    followFrame=lastSample=0;
+    shownWidth=innerWidth;
+    shownHeight=innerHeight;
+    viewport?.style.removeProperty("--vela-follow-x");
+    viewport?.style.removeProperty("--vela-follow-y");
+    viewport?.removeAttribute("vela-follow-clip");
+  }
+  function followViewport(now){
+    followFrame=0;
+    if(!ready() || resizing || window.windowState!==window.STATE_NORMAL ||
+       document.documentElement.matches("[inFullscreen],[inDOMFullscreen],[chromehidden],[popup-window]")){
+      resetViewport();
+      return;
+    }
+    const dt=Math.max(0,now-lastSample);
+    lastSample=now;
+    const w=innerWidth,h=innerHeight;
+    // Keep at least 6px of frame even on a fast inward drag. Never scale
+    // page pixels or restart a fixed-length transition on each mouse event.
+    const follow=gap=>Math.max(-20,Math.min(20,gap*Math.exp(-dt/32)));
+    // A resize from the left/top already moves the page with the native
+    // window. Adding a second spring to its fixed right/bottom makes it jump.
+    // Gecko sometimes reports the new origin before the matching dimensions.
+    // Keep the anchor through those split notifications and the settling tail.
+    if(window.screenX!==previousX)fixedRightUntil=now+120;
+    if(window.screenY!==previousY)fixedBottomUntil=now+120;
+    previousX=window.screenX;
+    previousY=window.screenY;
+    const x=now<fixedRightUntil ? 0 : follow(w-shownWidth);
+    const y=now<fixedBottomUntil ? 0 : follow(h-shownHeight);
+    if(Math.max(Math.abs(x),Math.abs(y))<.5){
+      resetViewport();
+      return;
+    }
+    shownWidth=w-x;
+    shownHeight=h-y;
+    viewport.style.setProperty("--vela-follow-x",Math.round(x)+"px");
+    viewport.style.setProperty("--vela-follow-y",Math.round(y)+"px");
+    viewport.toggleAttribute("vela-follow-clip",x < -6 || y < -6);
+    followFrame=requestAnimationFrame(followViewport);
+  }
+  if(viewport)window.addEventListener("load",()=>{
+    resetViewport();
+    previousX=window.screenX;
+    previousY=window.screenY;
+    window.addEventListener("resize",()=>{
+      if(followFrame)return;
+      lastSample=performance.now();
+      followViewport(lastSample);
+    });
+    window.addEventListener("sizemodechange",resetViewport);
+    document.addEventListener("visibilitychange",resetViewport);
+  },{once:true});
   window.VelaResizePage = transition => {
     const root = document.documentElement;
     const rail = document.getElementById("sidebar-container");
     if (!rail || !ready() || root.hasAttribute("sidebar-expand-on-hover")) return;
+    resetViewport();
     const edge = root.hasAttribute("sidebar-positionend") ? "marginInlineStart" : "marginInlineEnd";
     // A second click skips the previous view transition. Hold the current
     // width until the replacement takes over to avoid a full-width flash.
@@ -166,10 +268,28 @@
   }
   function cancelSwitch(){
     pending=null;
+    cancelReload();
     pageMotion?.cancel();
     cancelAddress();
     clearTyping();
   }
+  function pulseAddress(bar,duration){
+    const box=bar?.querySelector(".urlbar-input-container");
+    if(!box)return;
+    accentMotion?.cancel();
+    const line=html("span");
+    line.className="vela-domain-accent";
+    line.setAttribute("aria-hidden","true");
+    box.append(line);
+    accentMotion=motion(line,"domain-accent",[
+      {transform:"translateY(2px) scaleX(.06)",opacity:0,easing:decel},
+      {transform:"translateY(0) scaleX(.72)",opacity:.88,offset:.34,easing:standard},
+      {transform:"translateY(0) scaleX(1)",opacity:0}
+    ],duration,"linear");
+    const remove=()=>{line.remove();if(accentMotion?.effect.target===line)accentMotion=null};
+    if(accentMotion)accentMotion.finished.then(remove,remove);else remove();
+  }
+  const pageShape={transformOrigin:"50% 50%",clipPath:"inset(0 round var(--vela-page-corners, 0px))"};
   function revealPage(){
     if(!pending)return;
     const {tab,quick,started}=pending;
@@ -182,10 +302,9 @@
     const panel=gBrowser.getPanel(tab.linkedBrowser);
     if(!panel || deck.selectedPanel!==panel || deck.hasAttribute("pendingpaint"))return;
     pending=null;
-    const shape={transformOrigin:"50% 50%",clipPath:"inset(0 round var(--vela-page-corners, 0px))"};
     pageMotion=motion(panel,"page",[
-      {...shape,opacity:quick ? .7 : .32,transform:quick ? "scale(.986)" : "scale(.958)"},
-      {...shape,opacity:1,transform:"scale(1)"}
+      {...pageShape,opacity:quick ? .7 : .32,transform:quick ? "scale(.986)" : "scale(.958)"},
+      {...pageShape,opacity:1,transform:"scale(1)"}
     ],quick?175:320,decel);
   }
   function switchTab(e){
@@ -211,19 +330,7 @@
       shieldMotion=motion(bar.querySelector("#trust-icon"),"identity",[
         {scale:".82"},{scale:"1.06",offset:.62},{scale:"1"}
       ],quick?165:290,standard);
-      const box=bar.querySelector(".urlbar-input-container");
-      if(!box)return;
-      const line=html("span");
-      line.className="vela-domain-accent";
-      line.setAttribute("aria-hidden","true");
-      box.append(line);
-      accentMotion=motion(line,"domain-accent",[
-        {transform:"translateY(2px) scaleX(.06)",opacity:0,easing:decel},
-        {transform:"translateY(0) scaleX(.72)",opacity:.88,offset:.34,easing:standard},
-        {transform:"translateY(0) scaleX(1)",opacity:0}
-      ],quick?205:385,"linear");
-      const remove=()=>{line.remove();if(accentMotion?.effect.target===line)accentMotion=null};
-      if(accentMotion)accentMotion.finished.then(remove,remove);else remove();
+      pulseAddress(bar,quick?205:385);
     });
   }
   document.addEventListener("TabSelect",switchTab,true);
@@ -235,6 +342,62 @@
     if(e.target.closest?.("#urlbar"))cancelAddress();
   },true);
   document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelSwitch()});
+
+  // Hold the compressed frame until both the press and the network load
+  // finish. Give the return its own Material emphasized curve.
+  const pressedPage={...pageShape,transform:"scale(.985)"};
+  let reloadMotion,loading=false;
+  function cancelReload(){
+    reloadMotion?.cancel();
+    reloadMotion=null;
+    loading=false;
+  }
+  function settleReload(){
+    if(loading || reloadMotion?.playState!=="finished")return;
+    const panel=reloadMotion.effect.target;
+    const easing=getComputedStyle(panel).getPropertyValue("--v-emphasized").trim();
+    cancelReload();
+    pageMotion=motion(panel,"reload-release",[
+      pressedPage,{...pageShape,transform:"scale(1)"}
+    ],200,easing || standard);
+  }
+  function startReload(browser){
+    if(!ready() || pending || document.documentElement.matches("[popup-window],[inDOMFullscreen]") ||
+       gBrowser.selectedTab.closest("tab-split-view-wrapper"))return;
+    const panel=gBrowser.getPanel(browser);
+    if(!panel || panel!==gBrowser.tabpanels.selectedPanel)return;
+    if(reloadMotion && reloadMotion.effect.target!==panel)cancelReload();
+    loading=true;
+    if(reloadMotion)return;
+    pulseAddress(document.getElementById("urlbar"),350);
+    // Continue from the visible scale if F5 interrupts a return.
+    const from=pageMotion?.id==="vela-reload-release" && pageMotion.playState==="running"
+      ? getComputedStyle(panel).transform : "scale(1)";
+    pageMotion?.cancel();
+    reloadMotion=panel.animate([
+      {...pageShape,transform:from},pressedPage
+    ],{id:"vela-reload",duration:150,easing:standard,fill:"both"});
+    reloadMotion.onfinish=settleReload;
+  }
+  document.addEventListener("fullscreenchange",cancelReload);
+  window.addEventListener("load",()=>{
+    const progress=Ci.nsIWebProgressListener;
+    const listener={
+      onStateChange(browser,webProgress,request,flags){
+        if(!(flags & progress.STATE_IS_NETWORK) || !webProgress?.isTopLevel ||
+           browser!==gBrowser.selectedBrowser)return;
+        if(flags & progress.STATE_START){
+          if(webProgress.loadType & Ci.nsIDocShell.LOAD_CMD_RELOAD)startReload(browser);
+          else cancelReload();
+        }else if(flags & progress.STATE_STOP){
+          loading=false;
+          settleReload();
+        }
+      }
+    };
+    gBrowser.addTabsProgressListener(listener);
+    window.addEventListener("unload",()=>gBrowser.removeTabsProgressListener(listener),{once:true});
+  },{once:true});
 
   function select(e){
     document.getElementById("urlbar")?.removeAttribute("vela-edit");
@@ -327,7 +490,33 @@
   // Give the launcher the same progress as the composited UI. No frame
   // bridge is needed for maximized windows or the headless test runner.
   const windowInset=210; // 2.1% per edge, in ten-thousandths of the client size.
+  const frameClosing=401; // Outside the 0..400 inset range, see WindowFrame.
   const auxiliary="[popup-window],[chromehidden],[web-extension-popup-window]";
+  function exitAudio(quit){
+    const actors=new Set();
+    const windows=quit?Services.wm.getEnumerator("navigator:browser"):[window];
+    for(const win of windows){
+      for(const tab of win.gBrowser?.tabs ?? []){
+        const root=tab.linkedBrowser?.browsingContext;
+        if(!root || tab.muted || !(tab.soundPlaying || root.mediaController?.isPlaying))continue;
+        const frames=[root];
+        for(const context of frames){
+          frames.push(...context.children);
+          try{
+            const actor=context.currentWindowGlobal?.getActor("VelaSpectrum");
+            if(actor)actors.add(actor);
+          }catch{} // A subframe may already be navigating away.
+        }
+      }
+    }
+    if(!actors.size)return null;
+    return gain=>{
+      for(const actor of actors){
+        try{actor.sendAsyncMessage(gain==null?"RestoreVolume":"FadeVolume",gain);}
+        catch{actors.delete(actor);}
+      }
+    };
+  }
   function frameBridge(prepare=false){
     if(Services.appinfo.OS!=="WINNT" || window.windowState!==window.STATE_NORMAL)return null;
     let lib;
@@ -371,6 +560,21 @@
       initialFrame=frameBridge(true);
     }
   },{once:true});
+  // Script-closed windows can bypass the animated command. Notify the launcher
+  // before unload, while the native owner is still visible.
+  window.addEventListener("DOMWindowClose",event=>{
+    if(event.target!==window || !event.isTrusted || event.defaultPrevented)return;
+    const frame=frameBridge();
+    if(!frame)return;
+    frame.set(frameClosing);
+    frame.dispose();
+    setTimeout(()=>{
+      if(window.closed || Services.startup.shuttingDown)return;
+      const restore=frameBridge();
+      restore?.set(0);
+      restore?.dispose();
+    },240);
+  },true);
   window.addEventListener("unload",()=>initialFrame?.dispose(),{once:true});
   window.addEventListener("load",()=>{
     if(document.documentElement.matches(auxiliary)){
@@ -382,15 +586,15 @@
     const allowed=()=>ready() && !Services.startup.shuttingDown &&
       window.windowState!==window.STATE_MINIMIZED &&
       !document.documentElement.matches("[inDOMFullscreen],[inFullscreen],[window-modal-open]");
-    function play(exit,complete){
+    function play(exit,complete,audio,visual=true){
       const from=current?.amount() ?? (exit?0:1);
       current?.cancel();
       const duration=exit?180:300;
-      const frame=initialFrame || frameBridge();
+      const frame=visual ? initialFrame || frameBridge() : null;
       initialFrame=null;
       const key=value=>({transform:"scale("+(1-2*windowInset/10000*value)+")",opacity:1-.86*value});
       const end=exit?1:0;
-      const animation=document.body.animate([key(from),key(end)],{
+      const animation=document.body.animate(visual?[key(from),key(end)]:[],{
         duration,easing:exit?"cubic-bezier(.3,0,.8,.15)":"cubic-bezier(.24,0,.2,1)",
         fill:"both",id:exit?"vela-window-close":"vela-window-open"
       });
@@ -398,7 +602,9 @@
       let raf,timeout,finished=false;
       const amount=()=>from+(end-from)*(animation.effect.getComputedTiming().progress??0);
       function sync(){
-        frame.set(Math.round(windowInset*amount()));
+        frame?.set(Math.round(windowInset*amount()));
+        // Use the Material exit curve in perceptual rather than linear gain.
+        if(audio)audio((1-(animation.effect.getComputedTiming().progress??0))**4);
         raf=requestAnimationFrame(sync);
       }
       function cancel(){
@@ -406,7 +612,10 @@
         current=null;
         clearTimeout(timeout);
         cancelAnimationFrame(raf);
-        if(!window.closed)frame?.set(0);
+        if(!window.closed && !Services.startup.shuttingDown){
+          frame?.set(0);
+          audio?.(null);
+        }
         frame?.dispose();
         active.delete(animation);
         animation.cancel();
@@ -416,14 +625,18 @@
         finished=true;
         clearTimeout(timeout);
         if(!exit){cancel();return;}
+        // Gecko can keep painting the last pose while it saves the session.
+        // Keep the outline on that pose until the window actually goes away.
+        cancelAnimationFrame(raf);
+        audio?.(0);
         frame?.set(windowInset);
         // A cancelled quit, unload prompt or policy must leave a usable window.
-        timeout=setTimeout(cancel,240);
+        timeout=setTimeout(()=>{if(!Services.startup.shuttingDown)cancel();},240);
         complete();
       }
       current={amount,cancel};
       if(exit){
-        if(frame)sync();
+        if(frame || audio)sync();
         timeout=setTimeout(finish,duration+120);
       }else{
         // A cold startup can occupy the main thread through the entire first
@@ -451,7 +664,10 @@
     }
     function close(event,quit){
       if(closing)return true;
-      if(!allowed())return false;
+      if(Services.startup.shuttingDown)return false;
+      const visual=allowed();
+      const audio=exitAudio(quit);
+      if(!visual && !audio)return false;
       closing=true;
       const commit=()=>{
         if(window.closed)return;
@@ -463,7 +679,7 @@
           if(!window.closed && !Services.startup.shuttingDown)current?.cancel();
         }
       };
-      try {play(true,commit);}
+      try {play(true,commit,audio,visual);}
       catch(error){current?.cancel();closing=false;return false;}
       return true;
     }
@@ -481,6 +697,11 @@
       window.onclose=event=>close(event,false)?false:nativeClose.call(window,event);
     }
     window.addEventListener("DOMWillOpenModalDialog",()=>current?.cancel(),true);
-    window.addEventListener("unload",()=>current?.cancel(),{once:true});
+    window.addEventListener("unload",()=>{
+      const frame=frameBridge();
+      frame?.set(frameClosing);
+      frame?.dispose();
+      current?.cancel();
+    },{once:true});
   },{once:true});
 })();

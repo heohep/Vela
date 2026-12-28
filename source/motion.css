@@ -24,12 +24,12 @@
          #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
       transition:opacity 150ms var(--v-standard) !important;
     }
-    & #nav-bar:hover :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
-         #PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
+    & #nav-bar[vela-zone="left"] :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button),
+    & #nav-bar[vela-zone="right"] :is(#PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container) {
       transition:opacity 220ms var(--v-in) var(--v-lag,0ms) !important;
     }
     & #urlbar-container {
-      transition:margin-inline-start var(--vela-rail-duration,310ms) var(--vela-rail-ease,var(--v-standard)) !important;
+      transition:padding-inline-start var(--vela-rail-duration,310ms) var(--vela-rail-ease,var(--v-standard)) !important;
     }
   }
   #forward-button,#PanelUI-button {--v-lag:16ms}

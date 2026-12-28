@@ -1,3 +1,25 @@
+/* Keep the native sign-in action in the main menu, including after sign-out.
+   Leave the signed-in account controls and sync errors intact. */
+#appMenu-fxa-sign-in-promo,
+:root[fxastatus="not_configured"] :is(
+  #fxa-toolbar-menu-button, #appMenu-fxa-text, .fxa-menu-signed-out-avatar,
+  .fxa-menu-signed-out-text, #sync-setup, #historyRemoteTabsPromo,
+  #bookmarksRemoteTabsPromo, #sync-tabs-menuitem, #PanelUI-remotetabs-setupsync-button,
+  #context_sendTabToDevice, #context_sendTabToDeviceSeparator, #context-sendlinktodevice,
+  #context-sendpagetodevice, #share-panel-send-to-device, #sync-button
+) {display:none !important}
+:root[fxastatus="not_configured"]:not([fxadisabled="true"]) #appMenu-fxa-status2 {
+  display:flex !important;
+  justify-content:center !important;
+  padding-block:4px !important;
+  & #appMenu-fxa-signed-out-row {justify-content:center !important}
+  & :is(#appMenu-fxa-label2,#appMenu-fxa-signed-out-sign-in-button,#appMenu-nova-fxa-label) {
+    flex:0 0 auto !important;
+    min-width:104px;
+    justify-content:center !important;
+    text-align:center;
+  }
+}
 /* Vela. The outer edge colour is also used in Edges.cs. */
 @media not (forced-colors) {
   :root:not([privatebrowsingmode]) {
@@ -93,16 +115,23 @@
   /* Only the empty input is reduced to a line. No site or permission UI is
      removed on loaded pages. Keep the 30px hit area even in the resting state. */
   :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen]) {
-    /* Add up to 24px at the start without displacing the window controls. */
+    /* Keep room for the domain when buttons crowd a narrow window. */
     &:has(#sidebar-container[sidebar-launcher-expanded]:not([hidden],[sidebar-positionend])) #urlbar-container {
-      margin-inline-start:clamp(8px,calc(10vw - 64px),32px) !important;
+      box-sizing:border-box !important;
+      padding-inline-start:var(--vela-url-start,0px) !important;
     }
-    & #nav-bar:not(:hover):not(:has([open="true"],[aria-expanded="true"],:focus-visible:not(.urlbar-input))) {
-      & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button,
-           #PanelUI-button,#unified-extensions-button:not([attention]),#alltabs-button,
-           .titlebar-buttonbox-container):not(:focus-within) {opacity:0 !important}
+    & #nav-bar:not([vela-zone="left"]):not(:has(
+      :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button):is(:hover,:focus-within,[open="true"])
+    )) {
+      & :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button) {opacity:0 !important}
     }
-    & #nav-bar:not(:hover) #urlbar[pageproxystate="invalid"]:not([usertyping],[open],[popover-open],[searchmode],[vela-edit]):has(.urlbar-input:placeholder-shown) {
+    & #nav-bar:not([vela-zone="right"]):not(:has(
+      :is(#PanelUI-button,#unified-extensions-button,.titlebar-buttonbox-container):is(:hover,:focus-within,[open="true"]),
+      #PanelUI-menu-button:is([open="true"],[aria-expanded="true"])
+    )) {
+      & :is(#PanelUI-button,#unified-extensions-button:not([attention]),.titlebar-buttonbox-container) {opacity:0 !important}
+    }
+    & #nav-bar:not([vela-zone="center"]) #urlbar-container:not(:hover) #urlbar[pageproxystate="invalid"]:not([usertyping],[open],[popover-open],[searchmode],[vela-edit]):has(.urlbar-input:placeholder-shown) {
       & > .urlbar-background {
         inset-block:calc((var(--urlbar-height) - 15px)/2) !important;
         background:#2b292e !important;
@@ -116,7 +145,6 @@
       display:none !important;
     }
     & #unified-extensions-button:not([attention]):not([open]):not(:focus-within) {opacity:.65}
-    & #nav-bar:not(:hover) #unified-extensions-button:not([attention],[open]) {opacity:0 !important}
   }
 }
 
@@ -137,11 +165,17 @@
   }
 }
 :root:not([inFullscreen],[inDOMFullscreen],[chromehidden],[popup-window]) #tabbrowser-tabbox {
-  margin:0 12px 12px 1px !important;
+  margin:0 max(6px,12px + var(--vela-follow-x,0px)) max(6px,12px + var(--vela-follow-y,0px)) 1px !important;
   overflow:clip !important;
   --vela-page-corners:56px;
   border-radius:var(--vela-page-corners) !important;
   clip-path:inset(0 round var(--vela-page-corners));
+}
+/* On a fast inward drag, keep the rounded frame visible while the live
+   viewport finishes shrinking inside it. The scroll overlay stays put. */
+#tabbrowser-tabbox[vela-follow-clip] #tabbrowser-tabpanels {
+  margin-right:min(0px,6px + var(--vela-follow-x,0px)) !important;
+  margin-bottom:min(0px,6px + var(--vela-follow-y,0px)) !important;
 }
 /* The page must meet the straight edges of the same box that clips its
    corners. Gecko's transparent top and sidebar separators inset the page
@@ -218,8 +252,11 @@
   #nav-bar *,#urlbar > .urlbar-background {transition:none !important}
 }
 
-/* Keep the short divider and its full drag target even on hover. */
+/* Decorative pin divider. The sidebar still controls its visibility. */
 #vertical-pinned-tabs-splitter {
+  pointer-events:none !important;
+  user-select:none !important;
+  cursor:default !important;
   background:linear-gradient(currentColor,currentColor) center / 16px 2px no-repeat !important;
   border:0 !important;
   opacity:.25 !important;
@@ -350,8 +387,8 @@
     & .titlebar-close {--vela-glyph:url("symbols/close.svg")}
     & .titlebar-button::before {
       content:"" !important;
-      width:18px;
-      height:18px;
+      width:14px;
+      height:14px;
       background-color:currentColor;
       mask:var(--vela-glyph) center / contain no-repeat;
     }

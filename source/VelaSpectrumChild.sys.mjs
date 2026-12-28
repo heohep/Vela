@@ -1,4 +1,4 @@
-// Only five levels leave the document. Never redirect playback through Web
+// The meter sends only five levels. Never redirect playback through Web
 // Audio or attach to a live input (e.g. the microphone in a conference).
 export class VelaSpectrumChild extends JSWindowActorChild {
   // SoundCloud can play with new Audio() outside the document. Such elements
@@ -27,6 +27,7 @@ export class VelaSpectrumChild extends JSWindowActorChild {
     if (event.type === "DOMWindowCreated" || event.type === "pageshow") {
       this.watchAudio();
     } else if (event.type === "pagehide") {
+      this.restoreVolume();
       this.unwatchAudio();
       this.last = null;
       this.stop();
@@ -35,7 +36,42 @@ export class VelaSpectrumChild extends JSWindowActorChild {
     }
   }
 
-  didDestroy() { this.unwatchAudio(); this.stop(); }
+  didDestroy() { this.restoreVolume(); this.unwatchAudio(); this.stop(); }
+  // Keep the original gain independent of the analyser. The mini-player
+  // may release it as soon as the tab goes silent.
+  fadeVolume(gain) {
+    if (!this.volumes) {
+      this.volumes = new Map();
+      const media = [this.media, this.last?.deref(), ...this.document.querySelectorAll("audio,video")];
+      for (const ref of this.detached ?? []) media.push(ref.deref());
+      for (const el of media) {
+        if (!el || el.ownerDocument !== this.document || el.paused || el.ended || el.muted || !el.volume) continue;
+        const state = {original:el.volume, current:el.volume};
+        // Keep transient gain changes out of the site's saved player settings.
+        state.filter = event => {
+          if (el.volume === state.current) event.stopImmediatePropagation();
+        };
+        el.addEventListener("volumechange",state.filter,true);
+        this.volumes.set(el,state);
+      }
+    }
+    for (const [el,state] of this.volumes) {
+      if (el.volume !== state.current) {
+        el.removeEventListener("volumechange",state.filter,true);
+        this.volumes.delete(el);
+        continue;
+      }
+      el.volume = state.current = state.original * gain;
+    }
+  }
+  restoreVolume() {
+    if (!this.volumes) return;
+    for (const [el,state] of this.volumes) {
+      el.removeEventListener("volumechange",state.filter,true);
+      if (el.volume === state.current) el.volume = state.original;
+    }
+    this.volumes = null;
+  }
   stop() {
     this.source?.disconnect();
     this.context?.close().catch(() => {});
@@ -59,7 +95,50 @@ export class VelaSpectrumChild extends JSWindowActorChild {
       Math.min(this.data.length, Math.round(hz * this.analyser.fftSize / this.context.sampleRate)));
   }
 
-  receiveMessage({name}) {
+  // Only a top-level SoundCloud tab selected for a room can be queried.
+  // Never send media URLs, query strings, account data or audio samples.
+  roomPlayer(command) {
+    const doc = this.document;
+    if (this.browsingContext.parent || !/^https:\/\/(www\.)?soundcloud\.com$/.test(doc.location.origin)) return null;
+    const link = doc.querySelector(".playbackSoundBadge__titleLink, .playbackSoundBadge__title a[href]");
+    const path = link ? link.pathname : doc.location.pathname;
+    const candidates = [this.last?.deref(),this.media,
+      ...(this.detached || []).map(ref => ref.deref()),...doc.querySelectorAll("audio")];
+    const available = candidates.filter(el => el?.ownerDocument === doc && !el.mediaKeys &&
+      !el.srcObject && el.readyState >= 1 && Number.isFinite(el.duration) && el.duration > 0);
+    const player = available.find(el => !el.paused && !el.ended) ??
+      (available.includes(this.roomAudio?.deref()) ? this.roomAudio.deref() : available[0]);
+    if (player) this.roomAudio = new WeakRef(player);
+    if (command) {
+      if (!player || command.path !== path) {
+        // A newly opened permalink can still show the last paused item in
+        // SoundCloud's footer. Start the page track, never that stale item.
+        if (command.startPage && command.play === true && doc.location.pathname === command.path &&
+            (!player || player.paused)) {
+          const button = doc.querySelector("button.playButton:not(.playing),.soundTitle button.sc-button-play:not(.playing)");
+          button?.click();
+        }
+        return false;
+      }
+      if (Number.isFinite(command.time) && command.time >= 0 && command.time <= player.duration)
+        player.currentTime = command.time;
+      if (typeof command.play === "boolean" && player.paused === command.play) {
+        const control = doc.querySelector("button.playControl");
+        if (control && control.classList.contains("playing") !== command.play) control.click();
+        else if (command.play) player.play().catch(() => {});
+        else player.pause();
+      }
+      return true;
+    }
+    if (!player) return null;
+    return {path,title:(link?.title || link?.textContent || "").trim().slice(0,120),
+      time:player.currentTime,duration:player.duration,playing:!player.paused && !player.ended};
+  }
+
+  receiveMessage({name,data}) {
+    if (name === "RoomPlayer") return this.roomPlayer(data);
+    if (name === "RestoreVolume") return this.restoreVolume();
+    if (name === "FadeVolume" && Number.isFinite(data) && data >= 0 && data <= 1) return this.fadeVolume(data);
     if (name === "Stop") return this.stop();
     if (name !== "Sample") return null;
     const playable = el => el && el.ownerDocument === this.document &&

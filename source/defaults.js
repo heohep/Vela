@@ -45,6 +45,8 @@ pref("browser.startup.homepage", "about:newtab");
 pref("browser.startup.page", 3);
 pref("ui.systemUsesDarkTheme", 1);
 pref("browser.profiles.enabled", false);
+// Use the compact account row even before the first menu open.
+pref("identity.fxaccounts.toolbar.appMenuSignInPromo.dismissed", true);
 pref("browser.messaging-system.whatsNewPanel.enabled", false);
 pref("browser.startup.windowsLaunchOnLogin.enabled", false);
 // Windows must not relaunch the underlying engine outside Vela.exe.

@@ -34,7 +34,8 @@ def generate(core):
     for symbol in (SRC/'symbols').iterdir():
         if symbol.suffix in ('.svg','.txt'):
             files[CONTENT+'vela/symbols/'+symbol.name]=symbol.read_bytes()
-    for asset in ('frame.css','motion.css','motion.js','player.css','player.js','shell.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
+    for asset in ('frame.css','motion.css','motion.js','player.css','player.js','rooms.css','rooms-wire.js','rooms-relay.js','rooms.js',
+                  'shell.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
         files[CONTENT+'vela/'+asset]=(SRC/asset).read_bytes()
     for actor in ('VelaScrollChild.sys.mjs','VelaScrollParent.sys.mjs',
                   'VelaSpectrumChild.sys.mjs','VelaSpectrumParent.sys.mjs'):
@@ -50,17 +51,60 @@ def generate(core):
             files[k]=''.join(line if 'trademark' in line else line.replace('Mozilla Firefox','Vela').replace('Firefox','Vela').replace('= Mozilla','= Vela') for line in read(k).splitlines(True)).encode()
         key=CONTENT+'browser.xhtml'
         window=replace_once(read(key),'windowsmica="true"','windowsmica="false"')
+        anchor='<toolbarbutton id="appMenu-new-tab-button2"'
+        window=replace_once(window,anchor,
+            '<toolbarbutton id="appMenu-vela-rooms" label="Слушать вместе" '
+            'class="subviewbutton subviewbutton-nav" closemenu="none"/>\n      '+anchor)
+        history='<panelview id="PanelUI-history">'
+        window=replace_once(window,history,(SRC/'rooms.xhtml').read_text(encoding='utf8')+history)
+        # Keep Gecko's pin layout and visibility rules, without a resize handle.
+        window=replace_once(window,
+            '<splitter orient="vertical" id="vertical-pinned-tabs-splitter" resizebefore="sibling" resizeafter="none" hidden="true"/>',
+            '<box id="vertical-pinned-tabs-splitter" aria-hidden="true" hidden="true"/>')
         window=replace_once(window,'</head>',
             '<link rel="stylesheet" href="chrome://browser/content/vela/thumb.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/frame.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/player.css" />\n'
+            '<link rel="stylesheet" href="chrome://browser/content/vela/rooms.css" />\n'
             '<link rel="stylesheet" href="chrome://browser/content/vela/motion.css" />\n</head>')
         files[key]=replace_once(window,'</html:body>',
             '<html:script src="chrome://browser/content/vela/shell.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/player.js"></html:script>\n'
+            '<html:script src="chrome://browser/content/vela/rooms-wire.js"></html:script>\n'
+            '<html:script src="chrome://browser/content/vela/rooms-relay.js"></html:script>\n'
+            '<html:script src="chrome://browser/content/vela/rooms.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/scroll.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/verification.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/motion.js"></html:script>\n</html:body>').encode()
+        # Only the temporary loading screen uses this asset. Keep the
+        # subsequent onboarding controls and the application's icons intact.
+        key='chrome/browser/content/activity-stream/data/content/assets/splash-logo.svg'
+        if key in z.namelist():
+            files[key]=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'
+        # Leave manual account sign-in enabled. Suppress the account callout,
+        # toolbar badges and sign-in marketing before they reach the UI.
+        key='modules/asrouter/ASRouter.sys.mjs'
+        files[key]=replace_once(read(key),'  isUnblockedMessage(message) {','''  isUnblockedMessage(message) {
+    if (message.id === "LOGIN_STATUS_ADVISORY" ||
+        message.id === "FXA_ACCOUNTS_BADGE" ||
+        message.id === "FXA_ACCOUNTS_BADGE_REVISED" ||
+        message.content?.messageType === "fxa_cta") {
+      return false;
+    }''').encode()
+        key=CONTENT+'browser-sync.js'
+        files[key]=replace_once(read(key),'return "signin";','return null;').encode()
+        key='modules/SyncedTabsController.sys.mjs'
+        files[key]=replace_once(read(key),'buttonLabel = mappings.buttonLabel;',
+            'buttonLabel = ["sign-in", "signed-out"].includes(action) ? undefined : mappings.buttonLabel;').encode()
+        key=CONTENT+'aboutlogins/components/fxaccounts-button.mjs'
+        files[key]=replace_once(read(key),'this.hidden = !state.fxAccountsEnabled;',
+            'this.hidden = !state.fxAccountsEnabled || !state.loggedIn;').encode()
+        key=CONTENT+'preferences/config/account-sync.mjs'
+        settings=replace_once(read(key),'id: "noFxaSignIn",\n  onUserClick:',
+            'id: "noFxaSignIn",\n  visible() { return false; },\n  onUserClick:')
+        files[key]=replace_once(settings,
+            'return SyncHelpers.uiStateStatus === window.UIState.STATUS_NOT_CONFIGURED;',
+            'return false;').encode()
         key=CONTENT+'spotlight.html'
         dialog=replace_once(read(key),'</head>',
             '<link rel="stylesheet" href="chrome://browser/content/vela/thumb.css" />\n</head>')

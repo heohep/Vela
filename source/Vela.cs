@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 [assembly:AssemblyTitle("Vela")]
 [assembly:AssemblyProduct("Vela Browser")]
-[assembly:AssemblyVersion("0.1.3.0")]
+[assembly:AssemblyVersion("0.1.4.0")]
 static class Vela {
     [STAThread]
     static void Main(string[] args) {
@@ -64,12 +64,16 @@ sealed class WindowFrame {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern IntPtr GetPropW(IntPtr hwnd,string property);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern bool SetPropW(IntPtr hwnd,string property,IntPtr data);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int processId);
     [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr hwnd,int index);
+    [DllImport("user32.dll")] static extern int SetWindowLongW(IntPtr hwnd,int index,int value);
+    const int GWL_STYLE=-16, WS_CAPTION=0x00C00000, WS_THICKFRAME=0x00040000;
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int length);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr handle);
     [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd,IntPtr region,bool repaint);
@@ -90,7 +94,7 @@ sealed class WindowFrame {
         SetFrameValue(h,38,1);   // DWMSBT_NONE
         SetFrameValue(h,34,-2);  // DWMWA_COLOR_NONE
         SetFrameValue(h,33,1);   // DWMWCP_DONOTROUND
-        SetFrameValue(h,2,1);    // DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED
+        SetFrameValue(h,2,1);    // DWMNCRP_DISABLED
     }
     static bool HasCurve(IntPtr h,int w,int height,int radius) {
         IntPtr mask=CreateRectRgn(0,0,1,1);
@@ -105,15 +109,19 @@ sealed class WindowFrame {
     }
     readonly string engine;
     readonly Dictionary<IntPtr,string> sizes=new Dictionary<IntPtr,string>();
+    // Keep ownership across hide/show and fullscreen, but never inherit it
+    // when the OS recycles an HWND for a different dialog.
+    const string CustomFrame="Vela.CustomFrame";
     readonly Dictionary<IntPtr,Edges> edges=new Dictionary<IntPtr,Edges>();
-    // The mask belongs to the window and moves with it. The fractional edge
-    // pixels are separate layered windows. Never chase a moving frame with them.
+    // The mask moves with Gecko. Translate the four fractional edges by
+    // the same delta without rebuilding the region during a native move.
     readonly Dictionary<IntPtr,Rect> moving=new Dictionary<IntPtr,Rect>();
-    readonly Dictionary<IntPtr,EdgePlacement> placement=new Dictionary<IntPtr,EdgePlacement>();
     readonly Stopwatch clock=Stopwatch.StartNew();
     // The browser reports the inset in ten-thousandths on its own animation
     // frames. Only change the clip, never resize the browser's viewport.
     const uint FrameEvent=0x01A7;
+    const int FrameClosing=401;
+    readonly HashSet<IntPtr> closing=new HashSet<IntPtr>();
     sealed class Reveal {
         public int inset;
         public long expires;
@@ -121,21 +129,17 @@ sealed class WindowFrame {
     readonly Dictionary<IntPtr,Reveal> reveals=new Dictionary<IntPtr,Reveal>();
     void ClearEdges(IntPtr h){
         Edges e;
-        if(edges.TryGetValue(h,out e)){e.Dispose();edges.Remove(h);}
-        placement.Remove(h);
+        if(edges.TryGetValue(h,out e)){edges.Remove(h);e.Dispose();}
     }
-    void AlignEdges(IntPtr h,int x,int y,int right,int bottom,int radius,int dpi,bool settled) {
-        if(moving.ContainsKey(h))return;
-        EdgePlacement anchor;
-        if(!placement.TryGetValue(h,out anchor))placement[h]=anchor=new EdgePlacement();
-        if(!anchor.Ready(x,y,right,bottom,radius,clock.ElapsedMilliseconds,settled)){
-            Edges old;
-            if(edges.TryGetValue(h,out old)){old.Dispose();edges.Remove(h);}
-            return;
-        }
+    void AlignEdges(IntPtr h,int x,int y,int right,int bottom,int radius,int dpi,bool animating) {
+        if(closing.Contains(h) || !IsWindowVisible(h))return;
         Edges e;
-        if(!edges.TryGetValue(h,out e))edges[h]=e=new Edges();
-        e.Sync(h,x,y,right,bottom,radius,dpi);
+        if(!edges.TryGetValue(h,out e))edges[h]=e=new Edges(delegate {
+            if(updating)return;
+            updating=true;
+            try {UpdateFrame(h);} finally {updating=false;}
+        });
+        e.Sync(h,x,y,right,bottom,radius,dpi,animating || moving.ContainsKey(h));
     }
     readonly HashSet<IntPtr> current=new HashSet<IntPtr>();
     readonly StringBuilder name=new StringBuilder(128);
@@ -162,8 +166,8 @@ sealed class WindowFrame {
           catch(System.ComponentModel.Win32Exception) {return false;}
     }
     public WindowFrame(string enginePath){engine=enginePath;}
-    bool VisitWindow(IntPtr h,IntPtr data) {return UpdateFrame(h,false);}
-    bool UpdateFrame(IntPtr h,bool settled) {
+    bool VisitWindow(IntPtr h,IntPtr data) {return UpdateFrame(h);}
+    bool UpdateFrame(IntPtr h) {
         int pid; GetWindowThreadProcessId(h,out pid);
         if(GetClassName(h,name,128)==0 || name.ToString()!="MozillaWindowClass")return true;
         // Gecko publishes the starting inset before showing a browser window.
@@ -174,7 +178,9 @@ sealed class WindowFrame {
         if(pid==0 || !OwnsProcess(pid))return true;
         visiblePids.Add(pid);
         current.Add(h);
-        if(IsIconic(h)){ClearEdges(h);return true;}
+        if(closing.Contains(h) || IsIconic(h)){ClearEdges(h);return true;}
+        Edges live;
+        if(edges.TryGetValue(h,out live) && live.Sizing)return true;
         Rect r;
         if(!GetWindowRect(h,out r))return true;
         int w=r.right-r.left, height=r.bottom-r.top;
@@ -182,11 +188,14 @@ sealed class WindowFrame {
         // A position-only change already carries the mask with it. Avoid
         // querying DWM, the client and the GDI region on every mouse sample.
         Rect previous;
-        if(moving.TryGetValue(h,out previous)) {
-            if(previous.right-previous.left==w && previous.bottom-previous.top==height)return true;
+        if(live!=null && moving.TryGetValue(h,out previous) &&
+           previous.right-previous.left==w && previous.bottom-previous.top==height && !IsZoomed(h)) {
+            live.Translate(h,r.left-previous.left,r.top-previous.top);
             moving[h]=r;
+            return true;
         }
-        bool framed=(GetWindowLongW(h,-16)&0x00040000)!=0;
+        int style=GetWindowLongW(h,GWL_STYLE);
+        bool framed=(style&WS_THICKFRAME)!=0 || GetPropW(h,CustomFrame)!=IntPtr.Zero;
         var screen=Screen.FromHandle(h).Bounds;
         bool full=r.left<=screen.Left && r.top<=screen.Top && r.right>=screen.Right && r.bottom>=screen.Bottom;
         if(full||IsZoomed(h)||!framed) {
@@ -229,28 +238,35 @@ sealed class WindowFrame {
                 int dx=((right-x)*reveal.inset+5000)/10000;
                 int dy=((bottom-y)*reveal.inset+5000)/10000;
                 x+=dx;right-=dx;y+=dy;bottom-=dy;
-                ClearEdges(h);
             } else {
                 reveals.Remove(h);
                 animating=false;
-                settled=true;
             }
         }
         string key=w+"x"+height+"@"+radius+" ("+x+","+y+","+right+","+bottom+")";
         string last;
         if(radius<2||right-x<radius*2+1||bottom-y<radius*2+1)return true;
-        if(sizes.TryGetValue(h,out last)&&last==key&&HasCurve(h,w,height,radius)){
-            if(!animating)AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius,dpi,settled);
+        // The input ring owns resizing. Remove both sources of non-client
+        // painting, including the native sizing border beneath the mask.
+        int systemFrame=style & (WS_CAPTION|WS_THICKFRAME);
+        if(sizes.TryGetValue(h,out last)&&last==key&&systemFrame==0&&HasCurve(h,w,height,radius)){
+            if(moving.ContainsKey(h))moving[h]=r;
+            AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius,dpi,animating);
             return true;
         }
         // A normal resize only changes the region, not the DWM policy.
         if(last==null)RemoveSystemFrame(h);
+        if(systemFrame!=0 && SetPropW(h,CustomFrame,new IntPtr(1)))
+            SetWindowLongW(h,GWL_STYLE,style & ~systemFrame);
         IntPtr shape=Edges.Solid(x,y,right,bottom,radius);
         if(shape!=IntPtr.Zero) {
-            if(SetWindowRgn(h,shape,true)==0)DeleteObject(shape);
+            // Gecko already paints every reveal frame. A synchronous extra
+            // repaint here would delay the four corner overlays by a frame.
+            if(SetWindowRgn(h,shape,!animating)==0)DeleteObject(shape);
             else {
                 sizes[h]=key;
-                if(!animating)AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius,dpi,settled);
+                if(moving.ContainsKey(h))moving[h]=r;
+                AlignEdges(h,r.left+x,r.top+y,r.left+right,r.top+bottom,radius,dpi,animating);
             }
         }
         return true;
@@ -261,31 +277,49 @@ sealed class WindowFrame {
     readonly Stopwatch empty=Stopwatch.StartNew();
     bool opened,updating;
     sealed class Hooks {
-        public IntPtr location,movement,frame;
+        public IntPtr location,movement,frame,lifecycle;
     }
     readonly Dictionary<int,Hooks> listeners=new Dictionary<int,Hooks>();
     LocationCallback callback;
     void OnLocation(IntPtr hook,uint type,IntPtr h,int obj,int child,uint thread,uint time){
         if(!current.Contains(h))return;
+        // Also cover non-animated closes, popups and shutdown from another window.
+        if(type>=0x8001 && type<=0x8003) {
+            if(obj!=0 || child!=0 || type==0x8002)return; // Ignore SHOW.
+            if(type==0x8001){current.Remove(h);sizes.Remove(h);} // DESTROY
+            closing.Remove(h);
+            reveals.Remove(h);
+            moving.Remove(h);
+            ClearEdges(h);
+            return;
+        }
         if(type==FrameEvent) {
-            if(updating || obj!=0 || child<0 || child>400 || moving.ContainsKey(h))return;
+            if(obj==0 && child==FrameClosing){
+                closing.Add(h);
+                reveals.Remove(h);
+                moving.Remove(h);
+                ClearEdges(h);
+                return;
+            }
+            if(obj==0 && child==0)closing.Remove(h); // Close cancelled.
+            if(updating || obj!=0 || child<0 || child>400)return;
+            // A close can start before Windows has sent MOVESIZEEND.
+            if(child>0)moving.Remove(h);
             if(child==0)reveals.Remove(h);
             else reveals[h]=new Reveal {inset=child,expires=clock.ElapsedMilliseconds+350};
             updating=true;
-            try{UpdateFrame(h,child==0);}finally{updating=false;}
+            try{UpdateFrame(h);}finally{updating=false;}
             return;
         }
         if(type==0x000A) { // EVENT_SYSTEM_MOVESIZESTART
             reveals.Remove(h);
             moving[h]=new Rect();
-            ClearEdges(h);
-            return;
         }
         bool settled=type==0x000B; // EVENT_SYSTEM_MOVESIZEEND
         if(settled)moving.Remove(h);
         if(updating || (!settled && (obj!=0||child!=0)))return;
         updating=true;
-        try{UpdateFrame(h,settled);}finally{updating=false;}
+        try{UpdateFrame(h);}finally{updating=false;}
     }
     void ReleaseProcess(int pid) {
         Hooks hooks;
@@ -293,6 +327,7 @@ sealed class WindowFrame {
             if(hooks.location!=IntPtr.Zero)UnhookWinEvent(hooks.location);
             if(hooks.movement!=IntPtr.Zero)UnhookWinEvent(hooks.movement);
             if(hooks.frame!=IntPtr.Zero)UnhookWinEvent(hooks.frame);
+            if(hooks.lifecycle!=IntPtr.Zero)UnhookWinEvent(hooks.lifecycle);
             listeners.Remove(pid);
         }
         owners[pid].Dispose();
@@ -307,6 +342,8 @@ sealed class WindowFrame {
             hooks.movement=SetWinEventHook(0x000A,0x000B,IntPtr.Zero,callback,pid,0,0);
         if(hooks.frame==IntPtr.Zero)
             hooks.frame=SetWinEventHook(FrameEvent,FrameEvent,IntPtr.Zero,callback,pid,0,0);
+        if(hooks.lifecycle==IntPtr.Zero)
+            hooks.lifecycle=SetWinEventHook(0x8001,0x8003,IntPtr.Zero,callback,pid,0,0);
     }
     void RefreshFrames() {
         if(updating)return;
@@ -317,6 +354,7 @@ sealed class WindowFrame {
             EnumWindows(VisitWindow,IntPtr.Zero);
             foreach(int pid in new List<int>(owners.Keys))if(!visiblePids.Contains(pid))ReleaseProcess(pid);
             foreach(int pid in visiblePids)Listen(pid);
+            closing.IntersectWith(current);
             foreach(var h in new List<IntPtr>(sizes.Keys))if(!current.Contains(h)){ClearEdges(h);sizes.Remove(h);}
             foreach(var h in new List<IntPtr>(moving.Keys))if(!current.Contains(h))moving.Remove(h);
             foreach(var h in new List<IntPtr>(reveals.Keys))if(!current.Contains(h))reveals.Remove(h);
