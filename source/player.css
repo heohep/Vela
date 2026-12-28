@@ -1,3 +1,15 @@
+/* Match the gap to the menu glyph. The address and player already supply
+   8px and 3px respectively, leaving 5px for the flexible toolbar spacer. */
+@media (min-width:601px) and (forced-colors:none) {
+  :root:not([privatebrowsingmode],[customizing],[popup-window],[inDOMFullscreen],[chromehidden]) #nav-bar {
+    & :is(#urlbar-container + toolbarspring) {
+      @media (prefers-reduced-motion:no-preference) {
+        transition:max-width 260ms var(--v-emphasized);
+      }
+    }
+    &:has(#vela-player:not([hidden],[inert])) #urlbar-container + toolbarspring {max-width:5px !important}
+  }
+}
 /* The right edge stays anchored next to the menu throughout expansion. */
 #vela-player {
   display:flex;

@@ -1,5 +1,7 @@
 /engine/
 /Vela.exe
+/VelaUpdate.exe
+/.vela-update-*/
 /Profile/
 /profiles/
 /build/

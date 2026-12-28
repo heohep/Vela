@@ -9,8 +9,25 @@ using System.Text;
 using System.Threading;
 [assembly:AssemblyTitle("Vela")]
 [assembly:AssemblyProduct("Vela Browser")]
-[assembly:AssemblyVersion("0.1.4.0")]
+[assembly:AssemblyVersion("0.1.5.0")]
 static class Vela {
+    static void CleanupUpdater(string root) {
+        string folder=Environment.GetEnvironmentVariable("VELA_CLEANUP");
+        Environment.SetEnvironmentVariable("VELA_CLEANUP",null);
+        if(folder==null || !System.Text.RegularExpressions.Regex.IsMatch(folder,@"\A\.vela-update-[a-f0-9]{32}\z"))return;
+        ThreadPool.QueueUserWorkItem(delegate {
+            string path=Path.Combine(root,folder);
+            for(int i=0;i<10;i++) {
+                Thread.Sleep(500);
+                try {
+                    if(!Directory.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return;
+                    File.Delete(Path.Combine(path,"VelaUpdate.exe"));
+                    Directory.Delete(path,false);
+                    return;
+                } catch(IOException){} catch(UnauthorizedAccessException){}
+            }
+        });
+    }
     [STAThread]
     static void Main(string[] args) {
         try {
@@ -20,6 +37,7 @@ static class Vela {
                 if(!SetProcessDpiAwarenessContext(new IntPtr(-4)))SetProcessDpiAwarenessContext(new IntPtr(-3));
             } catch(EntryPointNotFoundException) {SetProcessDPIAware();}
             string root=AppDomain.CurrentDomain.BaseDirectory;
+            CleanupUpdater(root);
             string engine=Path.Combine(root,"engine");
             string ini=Path.Combine(engine,"browser","application.ini");
             string exe=Path.Combine(engine,"firefox.exe");

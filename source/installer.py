@@ -99,7 +99,7 @@ def prepare(core, stage):
     dest=stage/'source'
     dest.mkdir(parents=True)
     for file in SOURCE.iterdir():
-        if file.is_file() and file.suffix in {'.py','.cs','.css','.js','.mjs','.ps1','.ico','.xaml','.xhtml','.manifest'}:
+        if file.is_file() and (file.name=='UpdateKey.xml' or file.suffix in {'.py','.cs','.css','.js','.mjs','.ps1','.ico','.xaml','.xhtml','.manifest'}):
             shutil.copyfile(file,dest/file.name)
     for folder in ('home','symbols'):
         (dest/folder).mkdir()

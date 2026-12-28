@@ -35,8 +35,9 @@ def generate(core):
         if symbol.suffix in ('.svg','.txt'):
             files[CONTENT+'vela/symbols/'+symbol.name]=symbol.read_bytes()
     for asset in ('frame.css','motion.css','motion.js','player.css','player.js','rooms.css','rooms-wire.js','rooms-relay.js','rooms.js',
-                  'shell.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
+                  'shell.js','update.js','verification.css','verification.js','scroll.js','scroll.css','thumb.css'):
         files[CONTENT+'vela/'+asset]=(SRC/asset).read_bytes()
+    files['modules/VelaUpdate.sys.mjs']=(SRC/'VelaUpdate.sys.mjs').read_bytes()
     for actor in ('VelaScrollChild.sys.mjs','VelaScrollParent.sys.mjs',
                   'VelaSpectrumChild.sys.mjs','VelaSpectrumParent.sys.mjs'):
         files['actors/'+actor]=(SRC/actor).read_bytes()
@@ -52,6 +53,10 @@ def generate(core):
         key=CONTENT+'browser.xhtml'
         window=replace_once(read(key),'windowsmica="true"','windowsmica="false"')
         anchor='<toolbarbutton id="appMenu-new-tab-button2"'
+        quit_button='<toolbarbutton id="appMenu-quit-button2"'
+        window=replace_once(window,quit_button,
+            '<toolbarbutton id="appMenu-vela-update" label="Проверить обновления" '
+            'class="subviewbutton" hidden="true" closemenu="none"/>\n      '+quit_button)
         window=replace_once(window,anchor,
             '<toolbarbutton id="appMenu-vela-rooms" label="Слушать вместе" '
             'class="subviewbutton subviewbutton-nav" closemenu="none"/>\n      '+anchor)
@@ -69,6 +74,7 @@ def generate(core):
             '<link rel="stylesheet" href="chrome://browser/content/vela/motion.css" />\n</head>')
         files[key]=replace_once(window,'</html:body>',
             '<html:script src="chrome://browser/content/vela/shell.js"></html:script>\n'
+            '<html:script src="chrome://browser/content/vela/update.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/player.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/rooms-wire.js"></html:script>\n'
             '<html:script src="chrome://browser/content/vela/rooms-relay.js"></html:script>\n'
@@ -155,6 +161,17 @@ def generate(core):
     dist.mkdir(exist_ok=True)
     (dist/'policies.json').write_text(json.dumps({'policies':{'DisableAppUpdate':True,'DontCheckDefaultBrowser':True,'OverrideFirstRunPage':'','OverridePostUpdatePage':''}}))
     csc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    version=next(line for line in (SRC/'Vela.cs').read_text(encoding='utf8').splitlines() if line.startswith('[assembly:AssemblyVersion('))
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        version_file=Path(tmp)/'Version.cs'
+        version_file.write_text('using System.Reflection;\n'+version,encoding='ascii')
+        refs=['/r:'+str(csc.parent/'WPF'/(lib+'.dll')) for lib in ('PresentationCore','PresentationFramework','WindowsBase')]
+        subprocess.run([csc,'/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',
+            '/out:'+str(OUT/'VelaUpdate.exe'),'/win32icon:'+str(ICON),'/win32manifest:'+str(SRC/'Setup.manifest'),
+            '/r:System.Xaml.dll','/r:System.IO.Compression.dll',*refs,
+            '/resource:'+str(SRC/'Update.xaml')+',Update.xaml','/resource:'+str(SRC/'UpdateKey.xml')+',UpdateKey.xml',
+            SRC/'Update.cs',version_file],check=True)
     subprocess.run([str(csc),'/nologo','/codepage:65001','/target:winexe','/platform:x64','/optimize+','/win32icon:'+str(ICON),'/out:'+str(OUT/'Vela.exe'),str(SRC/'Vela.cs'),str(SRC/'Edges.cs')],check=True)
     print('Vela:',OUT/'Vela.exe')
 

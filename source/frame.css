@@ -120,6 +120,10 @@
       box-sizing:border-box !important;
       padding-inline-start:var(--vela-url-start,0px) !important;
     }
+    /* Only the empty inset belongs to the title bar. Keep the actual
+       address field, site controls and suggestions interactive. */
+    & #nav-bar #urlbar-container {-moz-window-dragging:drag !important}
+    & #nav-bar #urlbar {-moz-window-dragging:no-drag !important}
     & #nav-bar:not([vela-zone="left"]):not(:has(
       :is(#sidebar-button,#back-button,#forward-button,#stop-reload-button):is(:hover,:focus-within,[open="true"])
     )) {
@@ -146,6 +150,40 @@
     }
     & #unified-extensions-button:not([attention]):not([open]):not(:focus-within) {opacity:.65}
   }
+}
+
+#vela-update {
+  position:fixed; z-index:12; bottom:27px; transform:translateX(-50%);
+  appearance:none; border:0; border-radius:99px; height:34px; width:142px;
+  display:grid;place-items:center;overflow:hidden;
+  padding:0; margin:0; font:600 12px "Segoe UI",sans-serif;
+  background:#352e42; color:#e3d4ff; white-space:nowrap; opacity:1;
+  transition:background-color .18s,scale .2s var(--v-standard),left .31s var(--v-emphasized),
+             width .31s var(--v-emphasized),bottom .31s var(--v-emphasized);
+  -moz-window-dragging:no-drag;
+}
+#vela-update[compact] {width:34px;bottom:36px}
+#vela-update > :is(span,svg) {
+  position:absolute;pointer-events:none;
+  transition:opacity .14s .10s var(--v-standard),scale .22s .08s var(--v-standard);
+}
+#vela-update > svg {
+  width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+#vela-update[compact] > span,#vela-update:not([compact]) > svg {
+  opacity:0;scale:.85;transition-duration:.09s;transition-delay:0s;
+}
+#vela-update[compact][data-state="busy"] > svg {animation:vela-update-spin .85s linear infinite}
+@keyframes vela-update-spin {to {rotate:1turn}}
+#vela-update:enabled {cursor:pointer}
+#vela-update:enabled:hover {background:#463c58}
+#vela-update:enabled:active {scale:.96}
+#vela-update:focus-visible {outline:2px solid #d1bbff;outline-offset:3px}
+:root:is([inFullscreen],[inDOMFullscreen],[customizing]) #vela-update,
+#vela-update[hidden] {display:none !important}
+:root:not([inFullscreen],[inDOMFullscreen]) #browser #sidebar-container[vela-update-visible] {
+  padding-block-end:70px !important;
 }
 
 /* Reserve space for the actual 68px Windows corners, including when a
